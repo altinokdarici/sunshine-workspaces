@@ -2,8 +2,8 @@
 
 ## High Level Components
 
-The system has four components with strict boundaries. Integrations talk only to
-Workspaces. Workspaces composes the Box Service (compute) and the AI Service
+The system has four core components with strict boundaries, plus a Web UI and
+Azure Monitor for visibility. Integrations talk only to Workspaces. Workspaces composes the Box Service (compute) and the AI Service
 (agent). Neither of those two knows about the other or about the source (GitHub, ADO, MCP).
 
 ![High level components](img/high-level-components.svg)
@@ -65,19 +65,41 @@ A daemon baked into the box image. Runs the agent inside the box.
 - Run the agent (Copilot CLI today) with the same session across turns so
   context persists.
 - Scrub credentials before a snapshot (`prepareSnapshot`).
-- Stream transcript, answers and telemetry back to Workspaces.
+- Stream transcript and answers back to Workspaces.
+- Export Copilot CLI OpenTelemetry (traces, metrics, token usage) to Azure
+  Monitor.
 
 It owns nothing durable outside the box; its state survives through the box's
 snapshot.
 
+### 5. Web UI
+
+A read-mostly client of the Workspaces API for operators and users.
+
+- List workspaces and their boxes (state, provider, age, inbox depth).
+- Show a workspace's live and past AI transcript (from the Workspaces events
+  stream).
+- Show telemetry and consumption (tokens, premium requests, turn durations,
+  box time) by querying Azure Monitor.
+
+It holds no state of its own and uses the same API and auth as other callers.
+
+### 6. Telemetry (Azure Monitor)
+
+Copilot CLI emits OpenTelemetry. The AI Service exports it, tagged with the
+workspace key and box ID, to Azure Monitor (Application Insights and Log
+Analytics). Services emit their own logs and metrics there too. Dashboards,
+alerts and the Web UI's consumption views read from it.
+
 ### Responsibility summary
 
-| Concern | Integrations | Workspaces | Box Service | AI Service |
-| --- | --- | --- | --- | --- |
-| Source events and auth | ✅ | | | |
-| Workspace key and lifetime | decides | stores | | |
-| Inbox and ordering | | ✅ | | pulls, acks |
-| Wake and hibernate decision | | ✅ | executes | |
-| Compute, snapshots, TTL | | | ✅ | |
-| Running the agent | | | | ✅ |
-| Transcript and telemetry | consumes | stores, streams | | emits |
+| Concern | Integrations | Workspaces | Box Service | AI Service | Web UI |
+| --- | --- | --- | --- | --- | --- |
+| Source events and auth | ✅ | | | | |
+| Workspace key and lifetime | decides | stores | | | |
+| Inbox and ordering | | ✅ | | pulls, acks | |
+| Wake and hibernate decision | | ✅ | executes | | |
+| Compute, snapshots, TTL | | | ✅ | | |
+| Running the agent | | | | ✅ | |
+| Transcript | consumes | stores, streams | | emits | shows |
+| Telemetry and consumption | | emits | emits | exports OTel | shows (via Azure Monitor) |

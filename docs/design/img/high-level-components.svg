@@ -1,8 +1,8 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="640" viewBox="0 0 1200 640" font-family="Segoe UI, Helvetica, Arial, sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="770" viewBox="0 0 1200 770" font-family="Segoe UI, Helvetica, Arial, sans-serif">
   <defs>
     <marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#495057"/></marker>
   </defs>
-  <rect width="1200" height="640" fill="#ffffff"/>
+  <rect width="1200" height="770" fill="#ffffff"/>
 
   <!-- column labels -->
   <g font-size="13" font-weight="600" fill="#868e96" letter-spacing="1.5">
@@ -66,6 +66,16 @@
   <text x="930" y="418" text-anchor="middle" font-size="13" fill="#495057">ack · stream output · telemetry</text>
   <text x="930" y="440" text-anchor="middle" font-size="13" fill="#495057">scrub before snapshot</text>
 
+  <!-- Web UI -->
+  <rect x="330" y="545" width="320" height="80" rx="14" fill="#fff0f6" stroke="#e64980" stroke-width="2"/>
+  <text x="490" y="578" text-anchor="middle" font-size="19" font-weight="700" fill="#a61e4d">Web UI</text>
+  <text x="490" y="603" text-anchor="middle" font-size="12" fill="#495057">boxes · transcripts · telemetry &amp; consumption</text>
+
+  <!-- Azure Monitor -->
+  <rect x="330" y="675" width="320" height="80" rx="14" fill="#e3fafc" stroke="#15aabf" stroke-width="2"/>
+  <text x="490" y="708" text-anchor="middle" font-size="19" font-weight="700" fill="#0b7285">Azure Monitor</text>
+  <text x="490" y="733" text-anchor="middle" font-size="12" fill="#495057">App Insights · Log Analytics · dashboards</text>
+
   <!-- arrows -->
   <g stroke="#495057" stroke-width="2.2" fill="none">
     <path d="M230,155 C290,155 290,222 352,222" marker-end="url(#ar)"/>
@@ -73,6 +83,9 @@
     <path d="M230,445 C295,445 290,242 352,242" marker-end="url(#ar)"/>
     <path d="M625,300 C700,300 690,150 757,150" marker-end="url(#ar)"/>
     <path d="M625,325 C700,325 700,400 787,400" marker-end="url(#ar)" marker-start="url(#ar)"/>
+    <path d="M490,545 L490,483" marker-end="url(#ar)"/>
+    <path d="M490,628 L490,672" marker-start="url(#ar)"/>
+    <path d="M788,455 C690,455 730,715 653,715" stroke-dasharray="6 5" marker-end="url(#ar)"/>
     <path d="M880,220 L880,287" stroke-dasharray="5 5" marker-end="url(#ar)"/>
     <path d="M840,490 L840,557" stroke-dasharray="5 5" marker-start="url(#ar)"/>
     <path d="M1020,490 L1020,557" stroke-dasharray="5 5" marker-start="url(#ar)"/>
@@ -86,6 +99,13 @@
     <text x="712" y="386" text-anchor="middle">deliver / output</text>
     <rect x="890" y="243" width="72" height="22" rx="4" fill="#fff"/>
     <text x="926" y="259" text-anchor="middle">provisions</text>
+    <rect x="500" y="503" width="118" height="22" rx="4" fill="#fff"/>
+    <text x="559" y="519" text-anchor="middle">state · transcripts</text>
+    <rect x="500" y="640" width="118" height="22" rx="4" fill="#fff"/>
+    <text x="559" y="656" text-anchor="middle">usage · telemetry</text>
+    <rect x="662" y="640" width="96" height="38" rx="4" fill="#fff"/>
+    <text x="710" y="656" text-anchor="middle">OpenTelemetry</text>
+    <text x="710" y="672" text-anchor="middle" font-weight="400">Copilot CLI</text>
     <rect x="890" y="515" width="80" height="22" rx="4" fill="#fff"/>
     <text x="930" y="531" text-anchor="middle">runs on</text>
   </g>
