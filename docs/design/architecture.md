@@ -39,6 +39,8 @@ durable AI conversation bound to a box: `workspace = box + AI session`.
 - Orchestrates each workspace: wake the box through the Box Service, deliver
   messages to the Agent Host, collect output, and hibernate when idle and the
   inbox is drained.
+- Serves usage and telemetry views by querying Azure Monitor server-side,
+  scoped to the caller's workspaces.
 - Authenticates callers and scopes workspaces to a tenant.
 
 It does not know how compute works or how the agent runs.
@@ -102,16 +104,17 @@ A read-mostly client of the Workspaces API for operators and users.
 - Show a workspace's live and past AI transcript (from the Workspaces events
   stream).
 - Show telemetry and consumption (tokens, premium requests, turn durations,
-  box time) by querying Azure Monitor.
+  box time) from the Workspaces API.
 
-It holds no state of its own and uses the same API and auth as other callers.
+It holds no state of its own, talks only to the Workspaces API, and uses the
+same auth as other callers.
 
 ### 6. Telemetry (Azure Monitor)
 
 Copilot CLI emits OpenTelemetry, tagged with the workspace key and box ID, to
 Azure Monitor (Application Insights and Log
-Analytics). Services emit their own logs and metrics there too. Dashboards,
-alerts and the Web UI's consumption views read from it.
+Analytics). Services emit their own logs and metrics there too. Dashboards and
+alerts read from it; the Web UI gets consumption through the Workspaces API.
 
 ### Responsibility summary
 
@@ -125,4 +128,4 @@ alerts and the Web UI's consumption views read from it.
 | Running the agent (Copilot CLI) | | | | ✅ | |
 | Message injection into the session | | | | ✅ (extension) | |
 | Transcript | consumes | stores, streams | | emits | shows |
-| Telemetry and consumption | | emits | emits | Copilot CLI OTel | shows (via Azure Monitor) |
+| Telemetry and consumption | | emits, serves usage | emits | Copilot CLI OTel | shows (via Workspaces API) |

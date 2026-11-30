@@ -85,7 +85,7 @@
     <path d="M625,300 C700,300 690,150 757,150" marker-end="url(#ar)"/>
     <path d="M625,325 C700,325 700,400 787,400" marker-end="url(#ar)" marker-start="url(#ar)"/>
     <path d="M490,545 L490,483" marker-end="url(#ar)"/>
-    <path d="M490,628 L490,672" marker-start="url(#ar)"/>
+    <path d="M330,440 C270,440 270,715 327,715" stroke-dasharray="6 5" marker-end="url(#ar)"/>
     <path d="M788,455 C690,455 730,715 653,715" stroke-dasharray="6 5" marker-end="url(#ar)"/>
     <path d="M880,220 L880,287" stroke-dasharray="5 5" marker-end="url(#ar)"/>
     <path d="M840,490 L840,557" stroke-dasharray="5 5" marker-start="url(#ar)"/>
@@ -100,10 +100,10 @@
     <text x="712" y="386" text-anchor="middle">deliver / output</text>
     <rect x="890" y="243" width="72" height="22" rx="4" fill="#fff"/>
     <text x="926" y="259" text-anchor="middle">provisions</text>
-    <rect x="500" y="503" width="118" height="22" rx="4" fill="#fff"/>
-    <text x="559" y="519" text-anchor="middle">state · transcripts</text>
-    <rect x="500" y="640" width="118" height="22" rx="4" fill="#fff"/>
-    <text x="559" y="656" text-anchor="middle">usage · telemetry</text>
+    <rect x="500" y="503" width="160" height="22" rx="4" fill="#fff"/>
+    <text x="580" y="519" text-anchor="middle">state · transcripts · usage</text>
+    <rect x="240" y="600" width="86" height="22" rx="4" fill="#fff"/>
+    <text x="283" y="616" text-anchor="middle">usage query</text>
     <rect x="662" y="640" width="96" height="38" rx="4" fill="#fff"/>
     <text x="710" y="656" text-anchor="middle">OpenTelemetry</text>
     <text x="710" y="672" text-anchor="middle" font-weight="400">Copilot CLI</text>
