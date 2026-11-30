@@ -3,7 +3,7 @@
 ## High Level Components
 
 The system has four core components with strict boundaries, plus a Web UI and
-Azure Monitor for visibility. Integrations talk only to Workspaces. Workspaces composes the Box Service (compute) and the AI Service
+Azure Monitor for visibility. Integrations talk only to Workspaces. Workspaces composes the Box Service (compute) and the Agent Host
 (agent). Neither of those two knows about the other or about the source (GitHub, ADO, MCP).
 
 ![High level components](img/high-level-components.svg)
@@ -37,7 +37,7 @@ durable AI conversation bound to a box: `workspace = box + AI session`.
   workspace record. Storage: Azure Table (records and messages), Blob (message
   payloads) and Queue (wake-up doorbell).
 - Orchestrates each workspace: wake the box through the Box Service, deliver
-  messages to the AI Service, collect output, and hibernate when idle and the
+  messages to the Agent Host, collect output, and hibernate when idle and the
   inbox is drained.
 - Authenticates callers and scopes workspaces to a tenant.
 
@@ -57,7 +57,7 @@ backend.
 
 It knows nothing about messages, agents or callers' domains.
 
-### 4. AI Service (in the box)
+### 4. Agent Host (in the box)
 
 A daemon baked into the box image. Runs the agent inside the box.
 
@@ -86,14 +86,14 @@ It holds no state of its own and uses the same API and auth as other callers.
 
 ### 6. Telemetry (Azure Monitor)
 
-Copilot CLI emits OpenTelemetry. The AI Service exports it, tagged with the
+Copilot CLI emits OpenTelemetry. The Agent Host exports it, tagged with the
 workspace key and box ID, to Azure Monitor (Application Insights and Log
 Analytics). Services emit their own logs and metrics there too. Dashboards,
 alerts and the Web UI's consumption views read from it.
 
 ### Responsibility summary
 
-| Concern | Integrations | Workspaces | Box Service | AI Service | Web UI |
+| Concern | Integrations | Workspaces | Box Service | Agent Host | Web UI |
 | --- | --- | --- | --- | --- | --- |
 | Source events and auth | ✅ | | | | |
 | Workspace key and lifetime | decides | stores | | | |
