@@ -59,18 +59,30 @@ It knows nothing about messages, agents or callers' domains.
 
 ### 4. Agent Host (in the box)
 
-A daemon baked into the box image. Runs the agent inside the box.
+Runs the real **Copilot CLI** inside the box, so the agent behaves exactly like
+local Copilot CLI (custom agents, skills, MCP config, permissions). Two parts,
+both baked into the box image:
 
-- Pull messages from Workspaces, feed them to the agent session, and ack them.
-- Run the agent (Copilot CLI today) with the same session across turns so
-  context persists.
-- Scrub credentials before a snapshot (`prepareSnapshot`).
-- Stream transcript and answers back to Workspaces.
-- Export Copilot CLI OpenTelemetry (traces, metrics, token usage) to Azure
-  Monitor.
+- **Supervisor** (daemon): starts `copilot` once per workspace with our
+  extension loaded and keeps it running. Pulls messages from Workspaces since
+  `ackedSeq`, hands them to the extension, acks them, and relays session events
+  back as the transcript. Runs `prepareSnapshot` (scrub credentials, flush)
+  before hibernation.
+- **Copilot CLI extension**: joins the running session (`joinSession()` from
+  the Copilot SDK) and listens on a local socket. It **injects** each message
+  with `session.send({ prompt })`, steering the current turn or queuing for the
+  next, and forwards session events (turn start, messages, tool calls,
+  `session.idle`) to the supervisor.
 
-It owns nothing durable outside the box; its state survives through the box's
-snapshot.
+The same CLI session is used across turns, so context persists. On providers
+with memory snapshots (ACA Sandbox) the CLI process survives hibernation and is
+ready to inject into right after rehydrate. On disk-only providers (VM) the
+supervisor restarts it with `copilot --resume <sessionId>`. After a crash the
+supervisor restarts the CLI and messages are redelivered from `ackedSeq`.
+
+Copilot CLI exports its own OpenTelemetry (traces, metrics, token usage) to
+Azure Monitor. The Agent Host owns nothing durable outside the box; its state
+survives through the box's snapshot.
 
 ### 5. Web UI
 
@@ -86,8 +98,8 @@ It holds no state of its own and uses the same API and auth as other callers.
 
 ### 6. Telemetry (Azure Monitor)
 
-Copilot CLI emits OpenTelemetry. The Agent Host exports it, tagged with the
-workspace key and box ID, to Azure Monitor (Application Insights and Log
+Copilot CLI emits OpenTelemetry, tagged with the workspace key and box ID, to
+Azure Monitor (Application Insights and Log
 Analytics). Services emit their own logs and metrics there too. Dashboards,
 alerts and the Web UI's consumption views read from it.
 
@@ -100,6 +112,7 @@ alerts and the Web UI's consumption views read from it.
 | Inbox and ordering | | ✅ | | pulls, acks | |
 | Wake and hibernate decision | | ✅ | executes | | |
 | Compute, snapshots, TTL | | | ✅ | | |
-| Running the agent | | | | ✅ | |
+| Running the agent (Copilot CLI) | | | | ✅ | |
+| Message injection into the session | | | | ✅ (extension) | |
 | Transcript | consumes | stores, streams | | emits | shows |
-| Telemetry and consumption | | emits | emits | exports OTel | shows (via Azure Monitor) |
+| Telemetry and consumption | | emits | emits | Copilot CLI OTel | shows (via Azure Monitor) |

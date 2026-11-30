@@ -57,14 +57,15 @@
   <rect x="940" y="560" width="160" height="56" rx="10" fill="#f1f3f5" stroke="#adb5bd" stroke-width="1.5"/>
   <text x="1020" y="594" text-anchor="middle" font-size="15" font-weight="600" fill="#495057">VM</text>
 
-  <!-- Box with AI service -->
+  <!-- Box with Agent Host -->
   <rect x="760" y="290" width="340" height="200" rx="16" fill="#f8f9fa" stroke="#868e96" stroke-width="2" stroke-dasharray="8 6"/>
   <text x="780" y="316" font-size="13" font-weight="600" fill="#868e96" letter-spacing="1">BOX</text>
   <rect x="790" y="330" width="280" height="140" rx="12" fill="#f3f0ff" stroke="#7950f2" stroke-width="2.5"/>
-  <text x="930" y="368" text-anchor="middle" font-size="20" font-weight="700" fill="#5f3dc4">Agent Host</text>
-  <text x="930" y="396" text-anchor="middle" font-size="13" fill="#495057">pull messages · run Copilot CLI</text>
-  <text x="930" y="418" text-anchor="middle" font-size="13" fill="#495057">ack · stream output · telemetry</text>
-  <text x="930" y="440" text-anchor="middle" font-size="13" fill="#495057">scrub before snapshot</text>
+  <text x="930" y="362" text-anchor="middle" font-size="20" font-weight="700" fill="#5f3dc4">Agent Host</text>
+  <text x="930" y="385" text-anchor="middle" font-size="13" fill="#495057">supervisor: pull · ack · relay</text>
+  <rect x="810" y="397" width="240" height="56" rx="8" fill="#ffffff" stroke="#9775fa"/>
+  <text x="930" y="419" text-anchor="middle" font-size="13" font-weight="600" fill="#5f3dc4">Copilot CLI + extension</text>
+  <text x="930" y="439" text-anchor="middle" font-size="12" fill="#495057">inject messages · session events</text>
 
   <!-- Web UI -->
   <rect x="330" y="545" width="320" height="80" rx="14" fill="#fff0f6" stroke="#e64980" stroke-width="2"/>
