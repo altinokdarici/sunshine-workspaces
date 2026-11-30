@@ -55,6 +55,11 @@ backend.
 - Hide providers: ACA Sandbox (memory and disk snapshots), VM (disk only),
   local/fake for development. Advertise each provider's capabilities.
 
+Providers sit behind one provider interface plus a capability set (e.g.
+memory snapshots, disk snapshots, max size). New compute backends (other
+container sandboxes, Kubernetes, other clouds) can be added later by
+implementing that interface, without changes to Workspaces or the Agent Host.
+
 It knows nothing about messages, agents or callers' domains.
 
 ### 4. Agent Host (in the box)
@@ -79,6 +84,11 @@ with memory snapshots (ACA Sandbox) the CLI process survives hibernation and is
 ready to inject into right after rehydrate. On disk-only providers (VM) the
 supervisor restarts it with `copilot --resume <sessionId>`. After a crash the
 supervisor restarts the CLI and messages are redelivered from `ackedSeq`.
+
+The agent runtime is pluggable. The supervisor talks to the agent through a
+small adapter (start/resume, send message, session events, idle), with Copilot
+CLI as the first adapter. Other agents such as Claude Code, Pi or Codex can be
+added later as new adapters, without changes to Workspaces or the Box Service.
 
 Copilot CLI exports its own OpenTelemetry (traces, metrics, token usage) to
 Azure Monitor. The Agent Host owns nothing durable outside the box; its state
