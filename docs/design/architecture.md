@@ -6,7 +6,7 @@ The system has four components with strict boundaries. Integrations talk only to
 Workspaces. Workspaces composes the Box Service (compute) and the AI Service
 (agent). Neither of those two knows about the other or about the source (GitHub, ADO, MCP).
 
-![High level components](img/high-level-components.png)
+![High level components](img/high-level-components.svg)
 
 ### 1. Integrations (GitHub, ADO, MCP, …)
 
