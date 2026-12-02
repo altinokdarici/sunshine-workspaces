@@ -25,9 +25,13 @@ export const createApp = (core: Core) => {
 
   app.post("/namespaces/:ns", async (c) => {
     const name = NamespaceName.safeParse(c.req.param("ns"));
-    if (!name.success) return problem(c, 400, "Invalid", "Invalid namespace name");
+    if (!name.success) {
+      return problem(c, 400, "Invalid", "Invalid namespace name");
+    }
     const body = CreateNamespace.safeParse(await c.req.json().catch(() => ({})));
-    if (!body.success) return problem(c, 400, "Invalid", body.error.message);
+    if (!body.success) {
+      return problem(c, 400, "Invalid", body.error.message);
+    }
 
     const result = await core.namespaces.create(ctxOf(c), name.data, body.data);
     return result.ok ? c.json(result.value, 201) : coreError(c, result.error);
