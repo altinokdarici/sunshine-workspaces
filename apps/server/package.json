@@ -1,0 +1,17 @@
+{
+  "name": "@workspaces/server",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc -b"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "typescript": "catalog:"
+  },
+  "dependencies": {
+    "@workspaces/contract": "workspace:*",
+    "@workspaces/core": "workspace:*"
+  }
+}
