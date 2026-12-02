@@ -236,3 +236,35 @@ describe("workspaces.update", () => {
     });
   });
 });
+
+describe("workspaces.delete", () => {
+  it("deletes the workspace", async () => {
+    const core = await setup();
+    await core.workspaces.create(ctx, "team-a", "w", {});
+    expect(await core.workspaces.delete(ctx, "team-a", "w")).toEqual({
+      ok: true,
+      value: {
+        key: "w",
+        state: "deleting",
+      },
+    });
+    expect((await core.workspaces.get(ctx, "team-a", "w")).ok).toBe(false);
+  });
+
+  it("returns NotFound when missing", async () => {
+    const core = await setup();
+    const result = await core.workspaces.delete(ctx, "team-a", "w");
+    expect(result.ok || result.error.kind).toBe("NotFound");
+  });
+});
+
+describe("namespace workspaceCount", () => {
+  it("counts workspaces and blocks deleting a non-empty namespace", async () => {
+    const core = await setup();
+    await core.workspaces.create(ctx, "team-a", "w", {});
+    const ns = await core.namespaces.get(ctx, "team-a");
+    expect(ns.ok && ns.value.workspaceCount).toBe(1);
+    const result = await core.namespaces.delete(ctx, "team-a");
+    expect(result.ok || result.error.kind).toBe("Conflict");
+  });
+});
