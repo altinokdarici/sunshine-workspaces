@@ -55,3 +55,19 @@ describe("PUT /v1/namespaces/:ns", () => {
     expect(res.status).toBe(404);
   });
 });
+
+describe("GET /v1/namespaces/:ns", () => {
+  it("returns the namespace", async () => {
+    const app = createApp(createCore());
+    await post(app, "/v1/namespaces/team-a");
+    const res = await app.request("/v1/namespaces/team-a");
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ name: "team-a" });
+  });
+
+  it("returns 404 when missing", async () => {
+    const app = createApp(createCore());
+    const res = await app.request("/v1/namespaces/missing");
+    expect(res.status).toBe(404);
+  });
+});

@@ -59,5 +59,10 @@ export const createApp = (core: Core) => {
     return result.ok ? c.json(result.value) : coreError(c, result.error);
   });
 
+  app.get("/namespaces/:ns", async (c) => {
+    const result = await core.namespaces.get(ctxOf(c), c.req.param("ns"));
+    return result.ok ? c.json(result.value) : coreError(c, result.error);
+  });
+
   return app;
 };
