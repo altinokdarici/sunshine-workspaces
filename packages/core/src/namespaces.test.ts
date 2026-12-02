@@ -41,3 +41,20 @@ describe("namespaces.update", () => {
     expect(result).toMatchObject({ ok: false, error: { kind: "NotFound" } });
   });
 });
+
+describe("namespaces.get", () => {
+  it("returns the namespace", async () => {
+    const core = setup();
+    await core.namespaces.create(ctx, "team-a", {});
+    expect(await core.namespaces.get(ctx, "team-a")).toMatchObject({
+      ok: true,
+      value: { name: "team-a" },
+    });
+  });
+
+  it("returns NotFound when missing", async () => {
+    const core = setup();
+    const result = await core.namespaces.get(ctx, "missing");
+    expect(result).toMatchObject({ ok: false, error: { kind: "NotFound" } });
+  });
+});

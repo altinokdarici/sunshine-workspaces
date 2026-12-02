@@ -32,6 +32,11 @@ export const createNamespaces = ({ store, now }: NamespacesDeps) => ({
     await store.namespaces.put(namespace);
     return ok(namespace);
   },
+
+  async get(_ctx: Ctx, name: string): Promise<Result<Namespace>> {
+    const namespace = await store.namespaces.get(name);
+    return namespace ? ok(namespace) : err("NotFound", `Namespace '${name}' not found`);
+  },
 });
 
 export type Namespaces = ReturnType<typeof createNamespaces>;
