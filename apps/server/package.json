@@ -4,14 +4,17 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "tsc -b"
+    "build": "tsc -b",
+    "start": "node dist/main.js"
   },
   "devDependencies": {
     "@types/node": "catalog:",
     "typescript": "catalog:"
   },
   "dependencies": {
+    "@hono/node-server": "^1.19.19",
     "@workspaces/contract": "workspace:*",
-    "@workspaces/core": "workspace:*"
+    "@workspaces/core": "workspace:*",
+    "hono": "^4.13.23"
   }
 }

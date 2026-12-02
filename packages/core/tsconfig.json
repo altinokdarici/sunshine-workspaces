@@ -9,5 +9,6 @@
     {
       "path": "../contract"
     }
-  ]
+  ],
+  "exclude": ["src/**/*.test.ts"]
 }
