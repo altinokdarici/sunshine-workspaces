@@ -104,3 +104,34 @@ describe("DELETE /v1/namespaces/:ns", () => {
     expect(res.status).toBe(404);
   });
 });
+
+describe("POST /v1/namespaces/:ns/workspaces/:key", () => {
+  it("creates a workspace", async () => {
+    const app = createApp(createCore());
+    await post(app, "/v1/namespaces/team-a");
+    const res = await post(app, "/v1/namespaces/team-a/workspaces/gh:1:pr:42", { ttl: "P1D" });
+    expect(res.status).toBe(201);
+    expect(await res.json()).toMatchObject({ key: "gh:1:pr:42", state: "ready", ttl: "P1D" });
+  });
+
+  it("returns 404 for an unknown namespace", async () => {
+    const app = createApp(createCore());
+    const res = await post(app, "/v1/namespaces/missing/workspaces/w");
+    expect(res.status).toBe(404);
+  });
+
+  it("returns 409 when the key exists", async () => {
+    const app = createApp(createCore());
+    await post(app, "/v1/namespaces/team-a");
+    await post(app, "/v1/namespaces/team-a/workspaces/w");
+    const res = await post(app, "/v1/namespaces/team-a/workspaces/w");
+    expect(res.status).toBe(409);
+  });
+
+  it("returns 400 for an invalid ttl", async () => {
+    const app = createApp(createCore());
+    await post(app, "/v1/namespaces/team-a");
+    const res = await post(app, "/v1/namespaces/team-a/workspaces/w", { ttl: "14 days" });
+    expect(res.status).toBe(400);
+  });
+});
