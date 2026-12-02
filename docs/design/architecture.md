@@ -2,9 +2,11 @@
 
 ## High Level Components
 
-The system has four core components with strict boundaries, plus a Web UI and
-Azure Monitor for visibility. Integrations talk only to Workspaces. Workspaces composes the Box Service (compute) and the Agent Host
-(agent). Neither of those two knows about the other or about the source (GitHub, ADO, MCP).
+The system has three core parts with strict boundaries, plus a Web UI and
+Azure Monitor for visibility. Integrations talk only to Workspaces. The
+Workspaces Service contains the Box Manager (compute) as an internal module and
+talks to the Agent Host (agent) inside each box. The Box Manager and the Agent
+Host don't know about each other or about the source (GitHub, ADO, MCP).
 
 ![High level components](img/high-level-components.svg)
 
@@ -36,16 +38,21 @@ durable AI conversation bound to a box: `workspace = box + AI session`.
 - Owns the **per-workspace inbox** (ordered, durable, deduplicated) and the
   workspace record. Storage: Azure Table (records and messages), Blob (message
   payloads) and Queue (wake-up doorbell).
-- Orchestrates each workspace: wake the box through the Box Service, deliver
+- Orchestrates each workspace: wake the box through the Box Manager, deliver
   messages to the Agent Host, collect output, and hibernate when idle and the
   inbox is drained.
 - Serves usage and telemetry views by querying Azure Monitor server-side,
   scoped to the caller's workspaces.
 - Authenticates callers and scopes workspaces to a tenant.
 
-It does not know how compute works or how the agent runs.
+Outside the Box Manager, it does not know how compute works; it never
+knows how the agent runs.
 
-### 3. Box Service
+### 3. Box Manager (inside Workspaces)
+
+An internal module of the Workspaces Service, not a separate service. The Orchestrator
+calls it only through its interface, so the boundary stays clean and it can be
+split out later if needed.
 
 Compute abstraction. Gives Workspaces a durable box without exposing the
 backend.
@@ -60,7 +67,7 @@ backend.
 Providers sit behind one provider interface plus a capability set (e.g.
 memory snapshots, disk snapshots, max size). New compute backends (other
 container sandboxes, Kubernetes, other clouds) can be added later by
-implementing that interface, without changes to Workspaces or the Agent Host.
+implementing that interface, without changes to the rest of Workspaces or the Agent Host.
 
 It knows nothing about messages, agents or callers' domains.
 
@@ -90,7 +97,7 @@ supervisor restarts the CLI and messages are redelivered from `ackedSeq`.
 The agent runtime is pluggable. The supervisor talks to the agent through a
 small adapter (start/resume, send message, session events, idle), with Copilot
 CLI as the first adapter. Other agents such as Claude Code, Pi or Codex can be
-added later as new adapters, without changes to Workspaces or the Box Service.
+added later as new adapters, without changes to Workspaces.
 
 Copilot CLI exports its own OpenTelemetry (traces, metrics, token usage) to
 Azure Monitor. The Agent Host owns nothing durable outside the box; its state
@@ -118,7 +125,7 @@ alerts read from it; the Web UI gets consumption through the Workspaces API.
 
 ### Responsibility summary
 
-| Concern | Integrations | Workspaces | Box Service | Agent Host | Web UI |
+| Concern | Integrations | Workspaces | Box Manager | Agent Host | Web UI |
 | --- | --- | --- | --- | --- | --- |
 | Source events and auth | ✅ | | | | |
 | Workspace key and lifetime | decides | stores | | | |
