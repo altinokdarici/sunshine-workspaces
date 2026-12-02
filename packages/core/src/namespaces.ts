@@ -34,7 +34,10 @@ export const createNamespaces = ({ store, now }: NamespacesDeps) => ({
     if (!existing) {
       return err("NotFound", `Namespace '${name}' not found`);
     }
-    const namespace: Namespace = { ...existing, labels: input.labels ?? {} };
+    const namespace: Namespace = {
+      ...existing,
+      labels: input.labels ?? {},
+    };
     await store.namespaces.put(namespace);
     return ok(namespace);
   },
@@ -45,10 +48,22 @@ export const createNamespaces = ({ store, now }: NamespacesDeps) => ({
   },
 
   async list(_ctx: Ctx, { cursor, limit }: ListQuery): Promise<Result<NamespaceList>> {
-    const page = await store.namespaces.list({ after: cursor, limit: limit + 1 });
+    const page = await store.namespaces.list({
+      after: cursor,
+      limit: limit + 1,
+    });
     const items = page.slice(0, limit);
     const last = items.at(-1);
-    return ok(page.length > limit && last ? { items, nextCursor: last.name } : { items });
+    return ok(
+      page.length > limit && last
+        ? {
+            items,
+            nextCursor: last.name,
+          }
+        : {
+            items,
+          },
+    );
   },
 
   async delete(_ctx: Ctx, name: string): Promise<Result<void>> {

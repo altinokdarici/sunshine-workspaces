@@ -38,7 +38,9 @@ export const createMemoryStore = (): Store => {
         namespaces.delete(name);
       },
       list: async ({ after, limit }) =>
-        [...namespaces.values()]
+        [
+          ...namespaces.values(),
+        ]
           .filter((n) => after === undefined || n.name > after)
           .sort((a, b) => (a.name < b.name ? -1 : 1))
           .slice(0, limit),
@@ -49,7 +51,9 @@ export const createMemoryStore = (): Store => {
         workspaces.set(id(namespace, workspace.key), workspace);
       },
       list: async (namespace, { after, limit, state, prefix, labels = {} }) =>
-        [...workspaces.entries()]
+        [
+          ...workspaces.entries(),
+        ]
           .filter(([k]) => k.startsWith(`${namespace}/`))
           .map(([, w]) => w)
           .filter(

@@ -1,9 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { createCore } from "./index.js";
 
-const ctx = { requestId: "test" };
+const ctx = {
+  requestId: "test",
+};
 const setup = async () => {
-  const core = createCore({ now: () => new Date("2026-01-01T00:00:00Z") });
+  const core = createCore({
+    now: () => new Date("2026-01-01T00:00:00Z"),
+  });
   await core.namespaces.create(ctx, "team-a", {});
   return core;
 };
@@ -30,21 +34,33 @@ describe("workspaces.create", () => {
 
   it("computes expiresAt from ttl", async () => {
     const core = await setup();
-    const result = await core.workspaces.create(ctx, "team-a", "w", { ttl: "P1DT2H30M" });
+    const result = await core.workspaces.create(ctx, "team-a", "w", {
+      ttl: "P1DT2H30M",
+    });
     expect(result.ok && result.value.expiresAt).toBe("2026-01-02T02:30:00.000Z");
   });
 
   it("returns NotFound for an unknown namespace", async () => {
     const core = await setup();
     const result = await core.workspaces.create(ctx, "missing", "w", {});
-    expect(result).toMatchObject({ ok: false, error: { kind: "NotFound" } });
+    expect(result).toMatchObject({
+      ok: false,
+      error: {
+        kind: "NotFound",
+      },
+    });
   });
 
   it("returns Conflict when the key exists", async () => {
     const core = await setup();
     await core.workspaces.create(ctx, "team-a", "w", {});
     const result = await core.workspaces.create(ctx, "team-a", "w", {});
-    expect(result).toMatchObject({ ok: false, error: { kind: "Conflict" } });
+    expect(result).toMatchObject({
+      ok: false,
+      error: {
+        kind: "Conflict",
+      },
+    });
   });
 
   it("keeps the same key separate across namespaces", async () => {
@@ -62,85 +78,161 @@ describe("workspaces.get", () => {
     await core.workspaces.create(ctx, "team-a", "w", {});
     expect(await core.workspaces.get(ctx, "team-a", "w")).toMatchObject({
       ok: true,
-      value: { key: "w" },
+      value: {
+        key: "w",
+      },
     });
   });
 
   it("returns NotFound for an unknown key or namespace", async () => {
     const core = await setup();
     await core.workspaces.create(ctx, "team-a", "w", {});
-    expect(await core.workspaces.get(ctx, "team-a", "x")).toMatchObject({ ok: false });
-    expect(await core.workspaces.get(ctx, "missing", "w")).toMatchObject({ ok: false });
+    expect(await core.workspaces.get(ctx, "team-a", "x")).toMatchObject({
+      ok: false,
+    });
+    expect(await core.workspaces.get(ctx, "missing", "w")).toMatchObject({
+      ok: false,
+    });
   });
 });
 
 describe("workspaces.list", () => {
   it("pages through workspaces sorted by key", async () => {
     const core = await setup();
-    for (const key of ["c", "a", "b"]) {
+    for (const key of [
+      "c",
+      "a",
+      "b",
+    ]) {
       await core.workspaces.create(ctx, "team-a", key, {});
     }
-    const first = await core.workspaces.list(ctx, "team-a", { limit: 2 });
-    expect(first.ok && first.value.items.map((w) => w.key)).toEqual(["a", "b"]);
+    const first = await core.workspaces.list(ctx, "team-a", {
+      limit: 2,
+    });
+    expect(first.ok && first.value.items.map((w) => w.key)).toEqual([
+      "a",
+      "b",
+    ]);
     expect(first.ok && first.value.nextCursor).toBe("b");
 
-    const second = await core.workspaces.list(ctx, "team-a", { cursor: "b", limit: 2 });
-    expect(second.ok && second.value.items.map((w) => w.key)).toEqual(["c"]);
+    const second = await core.workspaces.list(ctx, "team-a", {
+      cursor: "b",
+      limit: 2,
+    });
+    expect(second.ok && second.value.items.map((w) => w.key)).toEqual([
+      "c",
+    ]);
     expect(second.ok && second.value.nextCursor).toBeUndefined();
   });
 
   it("filters by prefix and labels", async () => {
     const core = await setup();
-    await core.workspaces.create(ctx, "team-a", "gh:1", { labels: { env: "dev", team: "x" } });
-    await core.workspaces.create(ctx, "team-a", "gh:2", { labels: { env: "prod" } });
-    await core.workspaces.create(ctx, "team-a", "ado:1", { labels: { env: "dev" } });
+    await core.workspaces.create(ctx, "team-a", "gh:1", {
+      labels: {
+        env: "dev",
+        team: "x",
+      },
+    });
+    await core.workspaces.create(ctx, "team-a", "gh:2", {
+      labels: {
+        env: "prod",
+      },
+    });
+    await core.workspaces.create(ctx, "team-a", "ado:1", {
+      labels: {
+        env: "dev",
+      },
+    });
     const result = await core.workspaces.list(ctx, "team-a", {
       prefix: "gh:",
-      label: ["env=dev"],
+      label: [
+        "env=dev",
+      ],
       limit: 50,
     });
-    expect(result.ok && result.value.items.map((w) => w.key)).toEqual(["gh:1"]);
+    expect(result.ok && result.value.items.map((w) => w.key)).toEqual([
+      "gh:1",
+    ]);
   });
 
   it("only lists the namespace's own workspaces", async () => {
     const core = await setup();
     await core.namespaces.create(ctx, "team-b", {});
     await core.workspaces.create(ctx, "team-b", "w", {});
-    const result = await core.workspaces.list(ctx, "team-a", { limit: 50 });
-    expect(result).toEqual({ ok: true, value: { items: [] } });
+    const result = await core.workspaces.list(ctx, "team-a", {
+      limit: 50,
+    });
+    expect(result).toEqual({
+      ok: true,
+      value: {
+        items: [],
+      },
+    });
   });
 
   it("returns NotFound for an unknown namespace", async () => {
     const core = await setup();
-    const result = await core.workspaces.list(ctx, "missing", { limit: 50 });
-    expect(result).toMatchObject({ ok: false, error: { kind: "NotFound" } });
+    const result = await core.workspaces.list(ctx, "missing", {
+      limit: 50,
+    });
+    expect(result).toMatchObject({
+      ok: false,
+      error: {
+        kind: "NotFound",
+      },
+    });
   });
 });
 
 describe("workspaces.update", () => {
   it("replaces labels and recomputes expiresAt from a new ttl", async () => {
     const core = await setup();
-    await core.workspaces.create(ctx, "team-a", "w", { labels: { a: "1" } });
+    await core.workspaces.create(ctx, "team-a", "w", {
+      labels: {
+        a: "1",
+      },
+    });
     const result = await core.workspaces.update(ctx, "team-a", "w", {
       ttl: "P1D",
-      labels: { b: "2" },
+      labels: {
+        b: "2",
+      },
     });
     expect(result).toMatchObject({
       ok: true,
-      value: { ttl: "P1D", labels: { b: "2" }, expiresAt: "2026-01-02T00:00:00.000Z" },
+      value: {
+        ttl: "P1D",
+        labels: {
+          b: "2",
+        },
+        expiresAt: "2026-01-02T00:00:00.000Z",
+      },
     });
   });
 
   it("keeps the ttl when omitted", async () => {
     const core = await setup();
-    await core.workspaces.create(ctx, "team-a", "w", { ttl: "P3D" });
+    await core.workspaces.create(ctx, "team-a", "w", {
+      ttl: "P3D",
+    });
     const result = await core.workspaces.update(ctx, "team-a", "w", {});
-    expect(result).toMatchObject({ ok: true, value: { ttl: "P3D", labels: {} } });
+    expect(result).toMatchObject({
+      ok: true,
+      value: {
+        ttl: "P3D",
+        labels: {},
+      },
+    });
   });
 
   it("returns NotFound when missing", async () => {
     const core = await setup();
     const result = await core.workspaces.update(ctx, "team-a", "w", {});
-    expect(result).toMatchObject({ ok: false, error: { kind: "NotFound" } });
+    expect(result).toMatchObject({
+      ok: false,
+      error: {
+        kind: "NotFound",
+      },
+    });
   });
 });
