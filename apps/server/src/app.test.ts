@@ -2,12 +2,14 @@ import { createCore } from "@workspaces/core";
 import { describe, expect, it } from "vitest";
 import { createApp } from "./app.js";
 
-const post = (app: ReturnType<typeof createApp>, path: string, body?: unknown) =>
+const send = (app: ReturnType<typeof createApp>, method: string, path: string, body?: unknown) =>
   app.request(path, {
-    method: "POST",
+    method,
     headers: { "content-type": "application/json" },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
+const post = (app: ReturnType<typeof createApp>, path: string, body?: unknown) =>
+  send(app, "POST", path, body);
 
 describe("POST /v1/namespaces/:ns", () => {
   it("creates a namespace", async () => {
@@ -35,5 +37,21 @@ describe("POST /v1/namespaces/:ns", () => {
     const app = createApp(createCore());
     const res = await post(app, "/v1/namespaces/Team_A");
     expect(res.status).toBe(400);
+  });
+});
+
+describe("PUT /v1/namespaces/:ns", () => {
+  it("replaces labels", async () => {
+    const app = createApp(createCore());
+    await post(app, "/v1/namespaces/team-a", { labels: { a: "1" } });
+    const res = await send(app, "PUT", "/v1/namespaces/team-a", { labels: { b: "2" } });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ labels: { b: "2" } });
+  });
+
+  it("returns 404 when missing", async () => {
+    const app = createApp(createCore());
+    const res = await send(app, "PUT", "/v1/namespaces/missing", {});
+    expect(res.status).toBe(404);
   });
 });

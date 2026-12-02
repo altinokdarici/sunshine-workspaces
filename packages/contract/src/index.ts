@@ -18,6 +18,11 @@ export const CreateNamespace = z.object({
 });
 export type CreateNamespace = z.infer<typeof CreateNamespace>;
 
+export const UpdateNamespace = z.object({
+  labels: Labels.optional(),
+});
+export type UpdateNamespace = z.infer<typeof UpdateNamespace>;
+
 export const Problem = z.object({
   type: z.string(),
   title: z.string(),

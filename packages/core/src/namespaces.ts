@@ -1,4 +1,4 @@
-import type { CreateNamespace, Namespace } from "@workspaces/contract";
+import type { CreateNamespace, Namespace, UpdateNamespace } from "@workspaces/contract";
 import type { Ctx } from "./ctx.js";
 import { err, ok, type Result } from "./result.js";
 import type { Store } from "./store.js";
@@ -19,7 +19,17 @@ export const createNamespaces = ({ store, now }: NamespacesDeps) => ({
       workspaceCount: 0,
       createdAt: now().toISOString(),
     };
-    await store.namespaces.insert(namespace);
+    await store.namespaces.put(namespace);
+    return ok(namespace);
+  },
+
+  async update(_ctx: Ctx, name: string, input: UpdateNamespace): Promise<Result<Namespace>> {
+    const existing = await store.namespaces.get(name);
+    if (!existing) {
+      return err("NotFound", `Namespace '${name}' not found`);
+    }
+    const namespace: Namespace = { ...existing, labels: input.labels ?? {} };
+    await store.namespaces.put(namespace);
     return ok(namespace);
   },
 });
