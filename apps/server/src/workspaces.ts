@@ -1,0 +1,24 @@
+import { CreateWorkspace, WorkspaceKey } from "@workspaces/contract";
+import type { Core } from "@workspaces/core";
+import { Hono } from "hono";
+import { coreError, ctxOf, problem } from "./http.js";
+
+export const workspaceRoutes = (core: Core) => {
+  const app = new Hono();
+
+  app.post("/namespaces/:ns/workspaces/:key", async (c) => {
+    const key = WorkspaceKey.safeParse(c.req.param("key"));
+    if (!key.success) {
+      return problem(c, 400, "Invalid", "Invalid workspace key");
+    }
+    const body = CreateWorkspace.safeParse(await c.req.json().catch(() => ({})));
+    if (!body.success) {
+      return problem(c, 400, "Invalid", body.error.message);
+    }
+
+    const result = await core.workspaces.create(ctxOf(c), c.req.param("ns"), key.data, body.data);
+    return result.ok ? c.json(result.value, 201) : coreError(c, result.error);
+  });
+
+  return app;
+};

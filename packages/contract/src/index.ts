@@ -35,6 +35,44 @@ export const NamespaceList = z.object({
 });
 export type NamespaceList = z.infer<typeof NamespaceList>;
 
+export const WorkspaceKey = z.string().regex(/^[A-Za-z0-9._:-]{1,256}$/);
+
+/** ISO 8601 duration with days and/or time parts, e.g. "P14D", "PT12H", "P1DT30M". */
+export const Duration = z
+  .string()
+  .regex(/^P(?!$)(\d+D)?(T(?=\d)(\d+H)?(\d+M)?(\d+S)?)?$/, "Expected an ISO 8601 duration");
+
+export const WorkspaceState = z.enum([
+  "creating",
+  "ready",
+  "running",
+  "hibernated",
+  "deleting",
+  "failed",
+]);
+export type WorkspaceState = z.infer<typeof WorkspaceState>;
+
+export const Workspace = z.object({
+  key: z.string(),
+  state: WorkspaceState,
+  image: z.string(),
+  ttl: z.string(),
+  labels: Labels,
+  pendingMessages: z.number().int(),
+  createdAt: z.string(),
+  lastActiveAt: z.string(),
+  expiresAt: z.string(),
+  error: z.object({ title: z.string(), detail: z.string().optional() }).optional(),
+});
+export type Workspace = z.infer<typeof Workspace>;
+
+export const CreateWorkspace = z.object({
+  image: z.string().min(1).optional(),
+  ttl: Duration.optional(),
+  labels: Labels.optional(),
+});
+export type CreateWorkspace = z.infer<typeof CreateWorkspace>;
+
 export const Problem = z.object({
   type: z.string(),
   title: z.string(),
