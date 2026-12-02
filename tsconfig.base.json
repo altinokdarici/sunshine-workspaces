@@ -12,6 +12,8 @@
     "declaration": true,
     "sourceMap": true,
     "composite": true,
-    "types": ["node"]
+    "types": [
+      "node"
+    ]
   }
 }
