@@ -22,6 +22,13 @@ box and drives the agent. A web UI shows workspaces and their activity.
 
 Every package has a `README.md` covering what it is, and its boundaries (what it must not do). Read it before changing the package; update it when any of these change. New packages must add one.
 
+## Building features
+
+Build vertically: one feature at a time, end to end through every layer it
+needs (contract, core, server, web), with the simplest implementation of each.
+Every slice must work and be demoable on its own. Don't build a layer ahead of
+a feature that uses it.
+
 ## Conventions
 
 - TypeScript, ESM, Node 24.
