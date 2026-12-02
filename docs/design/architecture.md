@@ -1,0 +1,138 @@
+# Workspaces Architecture
+
+## High Level Components
+
+The system has three core parts with strict boundaries, plus a Web UI and
+Azure Monitor for visibility. Integrations talk only to Workspaces. The
+Workspaces Service contains the Box Manager (compute) as an internal module and
+talks to the Agent Host (agent) inside each box. The Box Manager and the Agent
+Host don't know about each other or about the source (GitHub, ADO, MCP).
+
+![High level components](img/high-level-components.svg)
+
+### 1. Integrations (GitHub, ADO, MCP, …)
+
+Adapters between a source system and Workspaces. One per source.
+
+- Receive source events (webhooks, Actions, pipelines) and authenticate them.
+- Map an event to a **workspace key** (e.g. `gh:<repoId>:pr:42`) and a
+  **message** (prompt + event payload).
+- Subscribe to the workspace's output and post results back (PR comment, work
+  item update).
+- Decide workspace lifetime from source signals (e.g. delete when the PR
+  closes).
+
+**MCP** is just another source: an MCP server exposes Workspaces as tools
+(e.g. `create_workspace`, `send_message`, `get_output`) so any MCP client or
+agent can drive a workspace. It maps tool calls to the same API; the workspace
+key comes from the client (e.g. `mcp:<client>:<name>`).
+
+Integrations are stateless and contain no box or agent logic.
+
+### 2. Workspaces Service
+
+The public API and the only component callers see. A **workspace** is a
+durable AI conversation bound to a box: `workspace = box + AI session`.
+
+- API: create/configure, post message, read state, stream output, delete.
+- Owns the **per-workspace inbox** (ordered, durable, deduplicated) and the
+  workspace record. Storage: Azure Table (records and messages), Blob (message
+  payloads) and Queue (wake-up doorbell).
+- Orchestrates each workspace: wake the box through the Box Manager, deliver
+  messages to the Agent Host, collect output, and hibernate when idle and the
+  inbox is drained.
+- Serves usage and telemetry views by querying Azure Monitor server-side,
+  scoped to the caller's workspaces.
+- Authenticates callers and scopes workspaces to a tenant.
+
+Outside the Box Manager, it does not know how compute works; it never
+knows how the agent runs.
+
+### 3. Box Manager (inside Workspaces)
+
+An internal module of the Workspaces Service, not a separate service. The Orchestrator
+calls it only through its interface, so the boundary stays clean and it can be
+split out later if needed.
+
+Compute abstraction. Gives Workspaces a durable box without exposing the
+backend.
+
+- Create, rehydrate (restore from snapshot), hibernate (snapshot and stop) and
+  delete boxes.
+- Enforce max TTL and idle retirement; garbage-collect orphans.
+- Guarantee a single writer per box with leases and epochs.
+- Hide providers: ACA Sandbox (memory and disk snapshots), VM (disk only),
+  local/fake for development. Advertise each provider's capabilities.
+
+Providers sit behind one provider interface plus a capability set (e.g.
+memory snapshots, disk snapshots, max size). New compute backends (other
+container sandboxes, Kubernetes, other clouds) can be added later by
+implementing that interface, without changes to the rest of Workspaces or the Agent Host.
+
+It knows nothing about messages, agents or callers' domains.
+
+### 4. Agent Host (in the box)
+
+Runs the real **Copilot CLI** inside the box, so the agent behaves exactly like
+local Copilot CLI (custom agents, skills, MCP config, permissions). Two parts,
+both baked into the box image:
+
+- **Supervisor** (daemon): starts `copilot` once per workspace with our
+  extension loaded and keeps it running. Pulls messages from Workspaces since
+  `ackedSeq`, hands them to the extension, acks them, and relays session events
+  back as the transcript. Runs `prepareSnapshot` (scrub credentials, flush)
+  before hibernation.
+- **Copilot CLI extension**: joins the running session (`joinSession()` from
+  the Copilot SDK) and listens on a local socket. It **injects** each message
+  with `session.send({ prompt })`, steering the current turn or queuing for the
+  next, and forwards session events (turn start, messages, tool calls,
+  `session.idle`) to the supervisor.
+
+The same CLI session is used across turns, so context persists. On providers
+with memory snapshots (ACA Sandbox) the CLI process survives hibernation and is
+ready to inject into right after rehydrate. On disk-only providers (VM) the
+supervisor restarts it with `copilot --resume <sessionId>`. After a crash the
+supervisor restarts the CLI and messages are redelivered from `ackedSeq`.
+
+The agent runtime is pluggable. The supervisor talks to the agent through a
+small adapter (start/resume, send message, session events, idle), with Copilot
+CLI as the first adapter. Other agents such as Claude Code, Pi or Codex can be
+added later as new adapters, without changes to Workspaces.
+
+Copilot CLI exports its own OpenTelemetry (traces, metrics, token usage) to
+Azure Monitor. The Agent Host owns nothing durable outside the box; its state
+survives through the box's snapshot.
+
+### 5. Web UI
+
+A read-mostly client of the Workspaces API for operators and users.
+
+- List workspaces and their boxes (state, provider, age, inbox depth).
+- Show a workspace's live and past AI transcript (from the Workspaces events
+  stream).
+- Show telemetry and consumption (tokens, premium requests, turn durations,
+  box time) from the Workspaces API.
+
+It holds no state of its own, talks only to the Workspaces API, and uses the
+same auth as other callers.
+
+### 6. Telemetry (Azure Monitor)
+
+Copilot CLI emits OpenTelemetry, tagged with the workspace key and box ID, to
+Azure Monitor (Application Insights and Log
+Analytics). Services emit their own logs and metrics there too. Dashboards and
+alerts read from it; the Web UI gets consumption through the Workspaces API.
+
+### Responsibility summary
+
+| Concern | Integrations | Workspaces | Box Manager | Agent Host | Web UI |
+| --- | --- | --- | --- | --- | --- |
+| Source events and auth | ✅ | | | | |
+| Workspace key and lifetime | decides | stores | | | |
+| Inbox and ordering | | ✅ | | pulls, acks | |
+| Wake and hibernate decision | | ✅ | executes | | |
+| Compute, snapshots, TTL | | | ✅ | | |
+| Running the agent (Copilot CLI) | | | | ✅ | |
+| Message injection into the session | | | | ✅ (extension) | |
+| Transcript | consumes | stores, streams | | emits | shows |
+| Telemetry and consumption | | emits, serves usage | emits | Copilot CLI OTel | shows (via Workspaces API) |
