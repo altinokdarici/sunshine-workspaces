@@ -55,3 +55,21 @@ describe("workspaces.create", () => {
     expect(result.ok).toBe(true);
   });
 });
+
+describe("workspaces.get", () => {
+  it("returns the workspace", async () => {
+    const core = await setup();
+    await core.workspaces.create(ctx, "team-a", "w", {});
+    expect(await core.workspaces.get(ctx, "team-a", "w")).toMatchObject({
+      ok: true,
+      value: { key: "w" },
+    });
+  });
+
+  it("returns NotFound for an unknown key or namespace", async () => {
+    const core = await setup();
+    await core.workspaces.create(ctx, "team-a", "w", {});
+    expect(await core.workspaces.get(ctx, "team-a", "x")).toMatchObject({ ok: false });
+    expect(await core.workspaces.get(ctx, "missing", "w")).toMatchObject({ ok: false });
+  });
+});

@@ -43,4 +43,9 @@ export const createWorkspaces = ({ store, now }: WorkspacesDeps) => ({
     await store.workspaces.put(namespace, workspace);
     return ok(workspace);
   },
+
+  async get(_ctx: Ctx, namespace: string, key: string): Promise<Result<Workspace>> {
+    const workspace = await store.workspaces.get(namespace, key);
+    return workspace ? ok(workspace) : err("NotFound", `Workspace '${key}' not found`);
+  },
 });
