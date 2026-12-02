@@ -1,5 +1,6 @@
 import type {
   CreateWorkspace,
+  UpdateWorkspace,
   Workspace,
   WorkspaceList,
   WorkspaceListQuery,
@@ -83,5 +84,26 @@ export const createWorkspaces = ({ store, now }: WorkspacesDeps) => ({
     const items = page.slice(0, limit).map(summary);
     const last = items.at(-1);
     return ok(page.length > limit && last ? { items, nextCursor: last.key } : { items });
+  },
+
+  async update(
+    _ctx: Ctx,
+    namespace: string,
+    key: string,
+    input: UpdateWorkspace,
+  ): Promise<Result<Workspace>> {
+    const existing = await store.workspaces.get(namespace, key);
+    if (!existing) {
+      return err("NotFound", `Workspace '${key}' not found`);
+    }
+    const ttl = input.ttl ?? existing.ttl;
+    const workspace: Workspace = {
+      ...existing,
+      ttl,
+      labels: input.labels ?? {},
+      expiresAt: expiresAt(existing.lastActiveAt, ttl),
+    };
+    await store.workspaces.put(namespace, workspace);
+    return ok(workspace);
   },
 });
