@@ -29,6 +29,19 @@ needs (contract, core, server, web), with the simplest implementation of each.
 Every slice must work and be demoable on its own. Don't build a layer ahead of
 a feature that uses it.
 
+## Working with subagents
+
+The main session is for talking with the user. Keep it free so the user can
+keep communicating while work runs.
+
+- Delegate all work to subagents: exploration, implementation, validation,
+  tests, rebases, and PRs.
+- Run subagents in the background. Don't wait on them unless the user is
+  waiting for the result.
+- Give each subagent full context: the goal, the relevant files, the
+  conventions in this file, and when to stop.
+- The main session only plans, delegates, answers, and reports results.
+
 ## Conventions
 
 - TypeScript, ESM, Node 24.
