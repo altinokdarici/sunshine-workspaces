@@ -1,6 +1,5 @@
 # Tech stack
 
-
 TypeScript on Node everywhere, so one language and one set of types covers
 every component.
 
