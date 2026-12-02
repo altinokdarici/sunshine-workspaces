@@ -12,5 +12,6 @@
     {
       "path": "../../packages/core"
     }
-  ]
+  ],
+  "exclude": ["src/**/*.test.ts"]
 }
