@@ -4,6 +4,8 @@ export type Store = {
   namespaces: {
     get(name: string): Promise<Namespace | undefined>;
     put(namespace: Namespace): Promise<void>;
+    /** Namespaces sorted by name, starting after `after`. */
+    list(options: { after?: string | undefined; limit: number }): Promise<Namespace[]>;
   };
 };
 
@@ -15,6 +17,11 @@ export const createMemoryStore = (): Store => {
       put: async (namespace) => {
         namespaces.set(namespace.name, namespace);
       },
+      list: async ({ after, limit }) =>
+        [...namespaces.values()]
+          .filter((n) => after === undefined || n.name > after)
+          .sort((a, b) => (a.name < b.name ? -1 : 1))
+          .slice(0, limit),
     },
   };
 };

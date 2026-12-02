@@ -1,4 +1,10 @@
-import type { CreateNamespace, Namespace, UpdateNamespace } from "@workspaces/contract";
+import type {
+  CreateNamespace,
+  ListQuery,
+  Namespace,
+  NamespaceList,
+  UpdateNamespace,
+} from "@workspaces/contract";
 import type { Ctx } from "./ctx.js";
 import { err, ok, type Result } from "./result.js";
 import type { Store } from "./store.js";
@@ -36,6 +42,13 @@ export const createNamespaces = ({ store, now }: NamespacesDeps) => ({
   async get(_ctx: Ctx, name: string): Promise<Result<Namespace>> {
     const namespace = await store.namespaces.get(name);
     return namespace ? ok(namespace) : err("NotFound", `Namespace '${name}' not found`);
+  },
+
+  async list(_ctx: Ctx, { cursor, limit }: ListQuery): Promise<Result<NamespaceList>> {
+    const page = await store.namespaces.list({ after: cursor, limit: limit + 1 });
+    const items = page.slice(0, limit);
+    const last = items.at(-1);
+    return ok(page.length > limit && last ? { items, nextCursor: last.name } : { items });
   },
 });
 

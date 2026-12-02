@@ -23,6 +23,18 @@ export const UpdateNamespace = z.object({
 });
 export type UpdateNamespace = z.infer<typeof UpdateNamespace>;
 
+export const ListQuery = z.object({
+  cursor: z.string().optional(),
+  limit: z.coerce.number().int().min(1).max(1000).default(100),
+});
+export type ListQuery = z.infer<typeof ListQuery>;
+
+export const NamespaceList = z.object({
+  items: z.array(Namespace),
+  nextCursor: z.string().optional(),
+});
+export type NamespaceList = z.infer<typeof NamespaceList>;
+
 export const Problem = z.object({
   type: z.string(),
   title: z.string(),
