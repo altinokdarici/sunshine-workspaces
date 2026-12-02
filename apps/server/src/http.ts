@@ -6,6 +6,7 @@ import type { Context } from "hono";
 const statusByKind = {
   Conflict: 409,
   NotFound: 404,
+  Unavailable: 503,
 } as const satisfies Record<CoreError["kind"], number>;
 
 export const problem = (c: Context, status: number, title: string, detail?: string) => {

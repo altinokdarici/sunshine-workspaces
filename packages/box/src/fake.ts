@@ -2,7 +2,6 @@ import type { BoxRef, BoxRuntime, BoxSpec, ExecResult } from "./index.js";
 
 type FakeBox = {
   spec: BoxSpec;
-  state: "running" | "hibernated";
   files: Map<string, string>;
 };
 
@@ -16,10 +15,10 @@ export const createFakeRuntime = (): BoxRuntime & {
   const boxes = new Map<BoxRef, FakeBox>();
   let seq = 0;
 
-  const get = (ref: BoxRef, state: FakeBox["state"]): FakeBox => {
+  const get = (ref: BoxRef): FakeBox => {
     const box = boxes.get(ref);
-    if (!box || box.state !== state) {
-      throw new Error(`no ${state} box: ${ref}`);
+    if (!box) {
+      throw new Error(`no box: ${ref}`);
     }
     return box;
   };
@@ -71,48 +70,21 @@ export const createFakeRuntime = (): BoxRuntime & {
 
   return {
     boxes,
-    capabilities: {
-      hibernate: "disk",
-    },
     async create(spec) {
       const ref = `fake-${++seq}`;
       boxes.set(ref, {
         spec: {
           ...spec,
         },
-        state: "running",
         files: new Map(),
       });
       return ref;
     },
     async exec(ref, argv) {
-      return run(get(ref, "running"), argv);
+      return run(get(ref), argv);
     },
     async destroy(ref) {
       boxes.delete(ref);
-    },
-    async hibernate(ref) {
-      const box = get(ref, "running");
-      boxes.delete(ref);
-      const snap = `fake-snap-${++seq}`;
-      boxes.set(snap, {
-        ...box,
-        state: "hibernated",
-      });
-      return snap;
-    },
-    async resume(ref, spec) {
-      const box = get(ref, "hibernated");
-      boxes.delete(ref);
-      const next = `fake-${++seq}`;
-      boxes.set(next, {
-        spec: {
-          ...spec,
-        },
-        state: "running",
-        files: new Map(box.files),
-      });
-      return next;
     },
   };
 };

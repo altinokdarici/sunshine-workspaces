@@ -31,7 +31,7 @@ describe("createFakeRuntime", () => {
     ).toBe(3);
   });
 
-  it("preserves files across hibernate/resume", async () => {
+  it("keeps files per box", async () => {
     const rt = createFakeRuntime();
     const ref = await rt.create(spec);
     await rt.exec(ref, [
@@ -39,28 +39,21 @@ describe("createFakeRuntime", () => {
       "/a",
       "data",
     ]);
-    const snap = await rt.hibernate?.(ref);
-    if (!snap) {
-      throw new Error("hibernate missing");
-    }
+    expect(
+      (
+        await rt.exec(ref, [
+          "cat",
+          "/a",
+        ])
+      ).stdout,
+    ).toBe("data");
+    await rt.destroy(ref);
     await expect(
       rt.exec(ref, [
         "cat",
         "/a",
       ]),
     ).rejects.toThrow();
-    const resumed = await rt.resume?.(snap, spec);
-    if (!resumed) {
-      throw new Error("resume missing");
-    }
-    expect(
-      (
-        await rt.exec(resumed, [
-          "cat",
-          "/a",
-        ])
-      ).stdout,
-    ).toBe("data");
   });
 
   it("destroy is idempotent", async () => {

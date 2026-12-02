@@ -43,7 +43,7 @@ describe.skipIf(process.env.WORKSPACES_DOCKER_TESTS !== "1")("docker runtime (in
     }
   });
 
-  it("creates, execs, hibernates, resumes and destroys", {
+  it("creates, execs and destroys", {
     timeout: 120_000,
   }, async () => {
     const ref = await rt.create(spec);
@@ -51,7 +51,7 @@ describe.skipIf(process.env.WORKSPACES_DOCKER_TESTS !== "1")("docker runtime (in
     const res = await rt.exec(ref, [
       "sh",
       "-c",
-      "echo out; echo err >&2; echo data > /keep; exit 3",
+      "echo out; echo err >&2; exit 3",
     ]);
     expect(res).toEqual({
       exitCode: 3,
@@ -59,27 +59,7 @@ describe.skipIf(process.env.WORKSPACES_DOCKER_TESTS !== "1")("docker runtime (in
       stderr: "err\n",
     });
 
-    const snap = await rt.hibernate?.(ref);
-    if (!snap) {
-      throw new Error("no snapshot");
-    }
-    created.push(snap);
-    const resumed = await rt.resume?.(snap, spec);
-    if (!resumed) {
-      throw new Error("no resume");
-    }
-    created.push(resumed);
-    expect(
-      (
-        await rt.exec(resumed, [
-          "cat",
-          "/keep",
-        ])
-      ).stdout,
-    ).toBe("data\n");
-
-    await rt.destroy(resumed);
-    await rt.destroy(resumed);
-    await rt.destroy(snap);
+    await rt.destroy(ref);
+    await rt.destroy(ref);
   });
 });

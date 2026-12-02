@@ -6,22 +6,11 @@ export type DockerRuntimeOptions = {
 };
 
 const MANAGED = "workspaces.managed";
-const SNAPSHOT_PREFIX = "snapshot:";
 
 type Response = {
   status: number;
   body: Buffer;
 };
-
-const sanitize = (s: string) =>
-  s
-    .toLowerCase()
-    .replace(/[^a-z0-9._-]+/g, "-")
-    .replace(/^[^a-z0-9]+/, "")
-    .slice(0, 100) || "x";
-
-export const snapshotImage = (namespace: string, key: string) =>
-  `workspaces-snap/${sanitize(`${namespace}-${key}`)}:latest`;
 
 /** Splits Docker's multiplexed attach stream (8-byte frame headers) into stdout/stderr. */
 export const demux = (
@@ -131,17 +120,6 @@ export const createDockerRuntime = ({
     return info.Config.Labels ?? {};
   };
 
-  const removeImage = async (name: string) => {
-    const info = await inspectImage(name);
-    if (!info) {
-      return;
-    }
-    if (!isManaged(info.Config.Labels)) {
-      throw new Error(`refusing to remove unmanaged image ${name}`);
-    }
-    await json("DELETE", `/images/${encodeURIComponent(name)}`, undefined, true);
-  };
-
   const ensureImage = async (image: string) => {
     if (await inspectImage(image)) {
       return;
@@ -181,10 +159,6 @@ export const createDockerRuntime = ({
   };
 
   return {
-    capabilities: {
-      hibernate: "disk",
-    },
-
     async create(spec) {
       await ensureImage(spec.image);
       return run(spec, spec.image);
@@ -218,53 +192,7 @@ export const createDockerRuntime = ({
     },
 
     async destroy(ref) {
-      if (ref.startsWith(SNAPSHOT_PREFIX)) {
-        await removeImage(ref.slice(SNAPSHOT_PREFIX.length));
-        return;
-      }
-      const labels = await removeContainer(ref);
-      const ns = labels?.["workspaces.namespace"];
-      const key = labels?.["workspaces.key"];
-      if (ns !== undefined && key !== undefined) {
-        await removeImage(snapshotImage(ns, key));
-      }
-    },
-
-    async hibernate(ref) {
-      const info = await inspectContainer(ref);
-      if (!info || !isManaged(info.Config.Labels)) {
-        throw new Error(`no managed container ${ref}`);
-      }
-      const labels = info.Config.Labels ?? {};
-      const image = snapshotImage(
-        labels["workspaces.namespace"] ?? "",
-        labels["workspaces.key"] ?? "",
-      );
-      const [repo, tag] = image.split(":") as [
-        string,
-        string,
-      ];
-      await json(
-        "POST",
-        `/commit?container=${info.Id}&repo=${encodeURIComponent(repo)}&tag=${tag}&pause=true`,
-        {
-          Labels: labels,
-        },
-      );
-      await removeContainer(info.Id);
-      return `${SNAPSHOT_PREFIX}${image}`;
-    },
-
-    async resume(ref, spec) {
-      if (!ref.startsWith(SNAPSHOT_PREFIX)) {
-        throw new Error(`not a snapshot ref: ${ref}`);
-      }
-      const image = ref.slice(SNAPSHOT_PREFIX.length);
-      const info = await inspectImage(image);
-      if (!info || !isManaged(info.Config.Labels)) {
-        throw new Error(`no managed snapshot ${image}`);
-      }
-      return run(spec, image);
+      await removeContainer(ref);
     },
   };
 };

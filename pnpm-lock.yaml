@@ -215,6 +215,12 @@ importers:
       '@hono/node-server':
         specifier: ^1.19.19
         version: 1.19.19(hono@4.13.23)
+      '@workspaces/box':
+        specifier: workspace:*
+        version: link:../../packages/box
+      '@workspaces/box-docker':
+        specifier: workspace:*
+        version: link:../../packages/box-docker
       '@workspaces/contract':
         specifier: workspace:*
         version: link:../../packages/contract
@@ -295,6 +301,9 @@ importers:
 
   packages/core:
     dependencies:
+      '@workspaces/box':
+        specifier: workspace:*
+        version: link:../box
       '@workspaces/contract':
         specifier: workspace:*
         version: link:../contract
