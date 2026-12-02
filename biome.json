@@ -1,11 +1,19 @@
 {
   "$schema": "https://biomejs.dev/schemas/latest/schema.json",
   "files": {
-    "includes": ["apps/**", "packages/**", "*.json", "*.ts", "!**/dist", "!**/node_modules"]
+    "includes": [
+      "apps/**",
+      "packages/**",
+      "*.json",
+      "*.ts",
+      "!**/dist",
+      "!**/node_modules"
+    ]
   },
   "formatter": {
     "indentStyle": "space",
-    "lineWidth": 100
+    "lineWidth": 100,
+    "expand": "always"
   },
   "linter": {
     "rules": {

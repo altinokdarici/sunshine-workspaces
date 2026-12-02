@@ -26,7 +26,10 @@ export const workspaceRoutes = (core: Core) => {
   });
 
   app.get("/namespaces/:ns/workspaces", async (c) => {
-    const query = WorkspaceListQuery.safeParse({ ...c.req.query(), label: c.req.queries("label") });
+    const query = WorkspaceListQuery.safeParse({
+      ...c.req.query(),
+      label: c.req.queries("label"),
+    });
     if (!query.success) {
       return problem(c, 400, "Invalid", query.error.message);
     }

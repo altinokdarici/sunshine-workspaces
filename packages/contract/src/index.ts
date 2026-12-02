@@ -62,7 +62,12 @@ export const Workspace = z.object({
   createdAt: z.string(),
   lastActiveAt: z.string(),
   expiresAt: z.string(),
-  error: z.object({ title: z.string(), detail: z.string().optional() }).optional(),
+  error: z
+    .object({
+      title: z.string(),
+      detail: z.string().optional(),
+    })
+    .optional(),
 });
 export type Workspace = z.infer<typeof Workspace>;
 

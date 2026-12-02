@@ -16,8 +16,14 @@ export const createCore = ({
   store = createMemoryStore(),
   now = () => new Date(),
 }: CoreDeps = {}) => ({
-  namespaces: createNamespaces({ store, now }),
-  workspaces: createWorkspaces({ store, now }),
+  namespaces: createNamespaces({
+    store,
+    now,
+  }),
+  workspaces: createWorkspaces({
+    store,
+    now,
+  }),
 });
 
 export type Core = ReturnType<typeof createCore>;

@@ -16,7 +16,10 @@ export type WorkspacesDeps = {
   now: () => Date;
 };
 
-const defaults = { image: "default", ttl: "P14D" };
+const defaults = {
+  image: "default",
+  ttl: "P14D",
+};
 
 const summary = ({ image: _i, ttl: _t, error: _e, ...rest }: Workspace): WorkspaceSummary => rest;
 
@@ -24,7 +27,10 @@ const parseLabels = (pairs: string[] = []) =>
   Object.fromEntries(
     pairs.map((pair) => {
       const i = pair.indexOf("=");
-      return [pair.slice(0, i), pair.slice(i + 1)];
+      return [
+        pair.slice(0, i),
+        pair.slice(i + 1),
+      ];
     }),
   );
 
@@ -83,7 +89,16 @@ export const createWorkspaces = ({ store, now }: WorkspacesDeps) => ({
     });
     const items = page.slice(0, limit).map(summary);
     const last = items.at(-1);
-    return ok(page.length > limit && last ? { items, nextCursor: last.key } : { items });
+    return ok(
+      page.length > limit && last
+        ? {
+            items,
+            nextCursor: last.key,
+          }
+        : {
+            items,
+          },
+    );
   },
 
   async update(

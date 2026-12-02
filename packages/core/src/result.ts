@@ -3,11 +3,25 @@ export type CoreError = {
   message: string;
 };
 
-export type Result<T> = { ok: true; value: T } | { ok: false; error: CoreError };
+export type Result<T> =
+  | {
+      ok: true;
+      value: T;
+    }
+  | {
+      ok: false;
+      error: CoreError;
+    };
 
-export const ok = <T>(value: T): Result<T> => ({ ok: true, value });
+export const ok = <T>(value: T): Result<T> => ({
+  ok: true,
+  value,
+});
 
 export const err = (kind: CoreError["kind"], message: string): Result<never> => ({
   ok: false,
-  error: { kind, message },
+  error: {
+    kind,
+    message,
+  },
 });

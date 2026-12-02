@@ -3,13 +3,22 @@ import type { Problem } from "@workspaces/contract";
 import type { CoreError, Ctx } from "@workspaces/core";
 import type { Context } from "hono";
 
-const statusByKind = { Conflict: 409, NotFound: 404 } as const satisfies Record<
-  CoreError["kind"],
-  number
->;
+const statusByKind = {
+  Conflict: 409,
+  NotFound: 404,
+} as const satisfies Record<CoreError["kind"], number>;
 
 export const problem = (c: Context, status: number, title: string, detail?: string) => {
-  const body: Problem = { type: "about:blank", title, status, ...(detail ? { detail } : {}) };
+  const body: Problem = {
+    type: "about:blank",
+    title,
+    status,
+    ...(detail
+      ? {
+          detail,
+        }
+      : {}),
+  };
   return c.body(JSON.stringify(body), status as 400, {
     "content-type": "application/problem+json",
   });
