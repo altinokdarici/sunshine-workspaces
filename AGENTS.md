@@ -1,0 +1,39 @@
+# AGENTS.md
+
+## Product
+
+Workspaces runs AI coding agents in isolated, long-lived sandboxes ("boxes").
+A source system (GitHub, ADO, an MCP client, …) creates a **workspace** under a
+**namespace**, sends it **messages** (prompts plus event payloads), and reads
+the agent's output back. The Workspaces Service owns workspace state and box
+lifecycle (create, hibernate, resume, expire). The Agent Host runs inside each
+box and drives the agent. A web UI shows workspaces and their activity.
+
+## Layout
+
+- `apps/server` — HTTP layer (Hono) around `@workspaces/core`. No business logic here.
+- `apps/web` — web UI.
+- `packages/core` — all service logic. Transport-agnostic.
+- `packages/contract` — wire schemas shared by server, web and clients.
+- `packages/agent-host` — runs inside each box.
+- `docs/design/*` — design docs. Source of truth; read before changing behavior.
+
+## Package READMEs
+
+Every package has a `README.md` covering what it is, and its boundaries (what it must not do). Read it before changing the package; update it when any of these change. New packages must add one.
+
+## Conventions
+
+- TypeScript, ESM, Node 24.
+- Factory functions and plain objects. No classes.
+- Core functions take `ctx` and return a `Result` with typed errors. Transports map errors to HTTP (problem+json).
+- Only `apps/server/src/main.ts` reads config and wires dependencies.
+
+## Dependencies
+
+- `typescript` is a dev dependency of every package, from the catalog.
+- A dependency used by more than one package goes in the pnpm catalog (`catalog:`). A dependency used by one package is pinned in that package.
+
+## Commands
+
+- `pnpm typecheck`, `pnpm lint`, `pnpm build`.
