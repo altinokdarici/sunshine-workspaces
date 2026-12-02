@@ -215,6 +215,12 @@ importers:
       '@hono/node-server':
         specifier: ^1.19.19
         version: 1.19.19(hono@4.13.23)
+      '@workspaces/box':
+        specifier: workspace:*
+        version: link:../../packages/box
+      '@workspaces/box-docker':
+        specifier: workspace:*
+        version: link:../../packages/box-docker
       '@workspaces/contract':
         specifier: workspace:*
         version: link:../../packages/contract
@@ -258,6 +264,28 @@ importers:
         specifier: 'catalog:'
         version: 7.0.2
 
+  packages/box:
+    devDependencies:
+      '@types/node':
+        specifier: 'catalog:'
+        version: 26.6.11
+      typescript:
+        specifier: 'catalog:'
+        version: 7.0.2
+
+  packages/box-docker:
+    dependencies:
+      '@workspaces/box':
+        specifier: workspace:*
+        version: link:../box
+    devDependencies:
+      '@types/node':
+        specifier: 'catalog:'
+        version: 26.6.11
+      typescript:
+        specifier: 'catalog:'
+        version: 7.0.2
+
   packages/contract:
     dependencies:
       zod:
@@ -273,6 +301,9 @@ importers:
 
   packages/core:
     dependencies:
+      '@workspaces/box':
+        specifier: workspace:*
+        version: link:../box
       '@workspaces/contract':
         specifier: workspace:*
         version: link:../contract

@@ -1,3 +1,4 @@
+import type { BoxRuntime } from "@workspaces/box";
 import type {
   CreateWorkspace,
   UpdateWorkspace,
@@ -9,11 +10,12 @@ import type {
 import type { Ctx } from "./ctx.js";
 import { durationMs } from "./duration.js";
 import { err, ok, type Result } from "./result.js";
-import type { Store } from "./store.js";
+import type { Store, StoredWorkspace } from "./store.js";
 
 export type WorkspacesDeps = {
   store: Store;
   now: () => Date;
+  box: BoxRuntime;
 };
 
 const defaults = {
@@ -21,7 +23,15 @@ const defaults = {
   ttl: "P14D",
 };
 
-const summary = ({ image: _i, ttl: _t, error: _e, ...rest }: Workspace): WorkspaceSummary => rest;
+const wire = ({ boxRef: _b, ...rest }: StoredWorkspace): Workspace => rest;
+
+const summary = ({
+  image: _i,
+  ttl: _t,
+  error: _e,
+  boxRef: _b,
+  ...rest
+}: StoredWorkspace): WorkspaceSummary => rest;
 
 const parseLabels = (pairs: string[] = []) =>
   Object.fromEntries(
@@ -37,7 +47,7 @@ const parseLabels = (pairs: string[] = []) =>
 const expiresAt = (lastActiveAt: string, ttl: string) =>
   new Date(Date.parse(lastActiveAt) + durationMs(ttl)).toISOString();
 
-export const createWorkspaces = ({ store, now }: WorkspacesDeps) => ({
+export const createWorkspaces = ({ store, now, box }: WorkspacesDeps) => ({
   async create(
     _ctx: Ctx,
     namespace: string,
@@ -63,13 +73,26 @@ export const createWorkspaces = ({ store, now }: WorkspacesDeps) => ({
       lastActiveAt: createdAt,
       expiresAt: expiresAt(createdAt, ttl),
     };
-    await store.workspaces.put(namespace, workspace);
+    let boxRef: string;
+    try {
+      boxRef = await box.create({
+        namespace,
+        key,
+        image: workspace.image,
+      });
+    } catch (e) {
+      return err("Unavailable", `Box could not be created: ${(e as Error).message}`);
+    }
+    await store.workspaces.put(namespace, {
+      ...workspace,
+      boxRef,
+    });
     return ok(workspace);
   },
 
   async get(_ctx: Ctx, namespace: string, key: string): Promise<Result<Workspace>> {
     const workspace = await store.workspaces.get(namespace, key);
-    return workspace ? ok(workspace) : err("NotFound", `Workspace '${key}' not found`);
+    return workspace ? ok(wire(workspace)) : err("NotFound", `Workspace '${key}' not found`);
   },
 
   async list(
@@ -112,14 +135,14 @@ export const createWorkspaces = ({ store, now }: WorkspacesDeps) => ({
       return err("NotFound", `Workspace '${key}' not found`);
     }
     const ttl = input.ttl ?? existing.ttl;
-    const workspace: Workspace = {
+    const workspace: StoredWorkspace = {
       ...existing,
       ttl,
       labels: input.labels ?? {},
       expiresAt: expiresAt(existing.lastActiveAt, ttl),
     };
     await store.workspaces.put(namespace, workspace);
-    return ok(workspace);
+    return ok(wire(workspace));
   },
 
   async delete(
@@ -132,8 +155,14 @@ export const createWorkspaces = ({ store, now }: WorkspacesDeps) => ({
       state: "deleting";
     }>
   > {
-    if (!(await store.workspaces.get(namespace, key))) {
+    const existing = await store.workspaces.get(namespace, key);
+    if (!existing) {
       return err("NotFound", `Workspace '${key}' not found`);
+    }
+    try {
+      await box.destroy(existing.boxRef);
+    } catch (e) {
+      return err("Unavailable", `Box could not be destroyed: ${(e as Error).message}`);
     }
     await store.workspaces.delete(namespace, key);
     return ok({

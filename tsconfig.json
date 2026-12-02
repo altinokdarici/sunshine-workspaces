@@ -8,6 +8,12 @@
       "path": "packages/core"
     },
     {
+      "path": "packages/box"
+    },
+    {
+      "path": "packages/box-docker"
+    },
+    {
       "path": "packages/agent-host"
     },
     {

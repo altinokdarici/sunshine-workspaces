@@ -15,6 +15,8 @@ box and drives the agent. A web UI shows workspaces and their activity.
 - `apps/web` — web UI.
 - `packages/core` — all service logic. Transport-agnostic.
 - `packages/contract` — wire schemas shared by server, web and clients.
+- `packages/box` — `BoxRuntime` interface (create/exec/destroy) and an in-memory fake used by core. No I/O.
+- `packages/box-docker` — `BoxRuntime` on the local Docker Engine; the server's default.
 - `packages/agent-host` — runs inside each box.
 - `docs/design/*` — design docs. Source of truth; read before changing behavior.
 

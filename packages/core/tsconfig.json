@@ -10,6 +10,9 @@
   "references": [
     {
       "path": "../contract"
+    },
+    {
+      "path": "../box"
     }
   ],
   "exclude": [

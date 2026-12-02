@@ -13,6 +13,8 @@
   },
   "dependencies": {
     "@hono/node-server": "^1.19.19",
+    "@workspaces/box": "workspace:*",
+    "@workspaces/box-docker": "workspace:*",
     "@workspaces/contract": "workspace:*",
     "@workspaces/core": "workspace:*",
     "hono": "^4.13.23"

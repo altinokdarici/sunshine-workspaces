@@ -1,3 +1,4 @@
+import { createFakeRuntime } from "@workspaces/box";
 import { describe, expect, it } from "vitest";
 import { createCore } from "./index.js";
 
@@ -266,5 +267,54 @@ describe("namespace workspaceCount", () => {
     expect(ns.ok && ns.value.workspaceCount).toBe(1);
     const result = await core.namespaces.delete(ctx, "team-a");
     expect(result.ok || result.error.kind).toBe("Conflict");
+  });
+});
+
+describe("workspace boxes", () => {
+  const boxSetup = async (box = createFakeRuntime()) => {
+    const core = createCore({
+      box,
+    });
+    await core.namespaces.create(ctx, "team-a", {});
+    return {
+      core,
+      box,
+    };
+  };
+
+  it("creates a box on create and destroys it on delete", async () => {
+    const { core, box } = await boxSetup();
+    await core.workspaces.create(ctx, "team-a", "w", {
+      image: "node:24",
+    });
+    expect(
+      [
+        ...box.boxes.values(),
+      ].map((b) => b.spec),
+    ).toEqual([
+      {
+        namespace: "team-a",
+        key: "w",
+        image: "node:24",
+      },
+    ]);
+    const got = await core.workspaces.get(ctx, "team-a", "w");
+    expect(got.ok && "boxRef" in got.value).toBe(false);
+    await core.workspaces.delete(ctx, "team-a", "w");
+    expect(box.boxes.size).toBe(0);
+  });
+
+  it("returns Unavailable and persists nothing when the box fails", async () => {
+    const box = createFakeRuntime();
+    const { core } = await boxSetup({
+      ...box,
+      boxes: box.boxes,
+      create: async () => {
+        throw new Error("docker down");
+      },
+    });
+    const result = await core.workspaces.create(ctx, "team-a", "w", {});
+    expect(!result.ok && result.error.kind).toBe("Unavailable");
+    expect((await core.workspaces.get(ctx, "team-a", "w")).ok).toBe(false);
   });
 });
