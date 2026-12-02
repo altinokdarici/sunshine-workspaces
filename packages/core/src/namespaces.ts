@@ -50,6 +50,12 @@ export const createNamespaces = ({ store, now }: NamespacesDeps) => ({
     const last = items.at(-1);
     return ok(page.length > limit && last ? { items, nextCursor: last.name } : { items });
   },
-});
 
-export type Namespaces = ReturnType<typeof createNamespaces>;
+  async delete(_ctx: Ctx, name: string): Promise<Result<void>> {
+    if (!(await store.namespaces.get(name))) {
+      return err("NotFound", `Namespace '${name}' not found`);
+    }
+    await store.namespaces.delete(name);
+    return ok(undefined);
+  },
+});

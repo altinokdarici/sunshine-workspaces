@@ -88,3 +88,19 @@ describe("GET /v1/namespaces", () => {
     expect(res.status).toBe(400);
   });
 });
+
+describe("DELETE /v1/namespaces/:ns", () => {
+  it("returns 204 and removes the namespace", async () => {
+    const app = createApp(createCore());
+    await post(app, "/v1/namespaces/team-a");
+    const res = await app.request("/v1/namespaces/team-a", { method: "DELETE" });
+    expect(res.status).toBe(204);
+    expect((await app.request("/v1/namespaces/team-a")).status).toBe(404);
+  });
+
+  it("returns 404 when missing", async () => {
+    const app = createApp(createCore());
+    const res = await app.request("/v1/namespaces/missing", { method: "DELETE" });
+    expect(res.status).toBe(404);
+  });
+});
