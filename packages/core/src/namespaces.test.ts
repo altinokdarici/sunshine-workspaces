@@ -26,3 +26,18 @@ describe("namespaces.create", () => {
     expect(result).toMatchObject({ ok: false, error: { kind: "Conflict" } });
   });
 });
+
+describe("namespaces.update", () => {
+  it("replaces labels", async () => {
+    const core = setup();
+    await core.namespaces.create(ctx, "team-a", { labels: { a: "1" } });
+    const result = await core.namespaces.update(ctx, "team-a", { labels: { b: "2" } });
+    expect(result).toMatchObject({ ok: true, value: { name: "team-a", labels: { b: "2" } } });
+  });
+
+  it("returns NotFound when missing", async () => {
+    const core = setup();
+    const result = await core.namespaces.update(ctx, "missing", {});
+    expect(result).toMatchObject({ ok: false, error: { kind: "NotFound" } });
+  });
+});

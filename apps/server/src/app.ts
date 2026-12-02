@@ -1,9 +1,17 @@
 import { randomUUID } from "node:crypto";
-import { CreateNamespace, NamespaceName, type Problem } from "@workspaces/contract";
+import {
+  CreateNamespace,
+  NamespaceName,
+  type Problem,
+  UpdateNamespace,
+} from "@workspaces/contract";
 import type { Core, CoreError, Ctx } from "@workspaces/core";
 import { type Context, Hono } from "hono";
 
-const statusByKind = { Conflict: 409 } as const satisfies Record<CoreError["kind"], number>;
+const statusByKind = { Conflict: 409, NotFound: 404 } as const satisfies Record<
+  CoreError["kind"],
+  number
+>;
 
 const problem = (c: Context, status: number, title: string, detail?: string) => {
   const body: Problem = { type: "about:blank", title, status, ...(detail ? { detail } : {}) };
@@ -35,6 +43,20 @@ export const createApp = (core: Core) => {
 
     const result = await core.namespaces.create(ctxOf(c), name.data, body.data);
     return result.ok ? c.json(result.value, 201) : coreError(c, result.error);
+  });
+
+  app.put("/namespaces/:ns", async (c) => {
+    const name = NamespaceName.safeParse(c.req.param("ns"));
+    if (!name.success) {
+      return problem(c, 404, "NotFound", "Namespace not found");
+    }
+    const body = UpdateNamespace.safeParse(await c.req.json().catch(() => ({})));
+    if (!body.success) {
+      return problem(c, 400, "Invalid", body.error.message);
+    }
+
+    const result = await core.namespaces.update(ctxOf(c), name.data, body.data);
+    return result.ok ? c.json(result.value) : coreError(c, result.error);
   });
 
   return app;
