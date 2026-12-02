@@ -74,5 +74,10 @@ export const createApp = (core: Core) => {
     return result.ok ? c.json(result.value) : coreError(c, result.error);
   });
 
+  app.delete("/namespaces/:ns", async (c) => {
+    const result = await core.namespaces.delete(ctxOf(c), c.req.param("ns"));
+    return result.ok ? c.body(null, 204) : coreError(c, result.error);
+  });
+
   return app;
 };

@@ -73,3 +73,18 @@ describe("namespaces.list", () => {
     expect(second.ok && second.value).toEqual({ items: [expect.objectContaining({ name: "c" })] });
   });
 });
+
+describe("namespaces.delete", () => {
+  it("deletes the namespace", async () => {
+    const core = setup();
+    await core.namespaces.create(ctx, "team-a", {});
+    expect(await core.namespaces.delete(ctx, "team-a")).toEqual({ ok: true, value: undefined });
+    expect(await core.namespaces.get(ctx, "team-a")).toMatchObject({ ok: false });
+  });
+
+  it("returns NotFound when missing", async () => {
+    const core = setup();
+    const result = await core.namespaces.delete(ctx, "missing");
+    expect(result).toMatchObject({ ok: false, error: { kind: "NotFound" } });
+  });
+});
