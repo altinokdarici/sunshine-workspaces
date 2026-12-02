@@ -135,3 +135,21 @@ describe("POST /v1/namespaces/:ns/workspaces/:key", () => {
     expect(res.status).toBe(400);
   });
 });
+
+describe("GET /v1/namespaces/:ns/workspaces/:key", () => {
+  it("returns the workspace", async () => {
+    const app = createApp(createCore());
+    await post(app, "/v1/namespaces/team-a");
+    await post(app, "/v1/namespaces/team-a/workspaces/w");
+    const res = await app.request("/v1/namespaces/team-a/workspaces/w");
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ key: "w", state: "ready" });
+  });
+
+  it("returns 404 when missing", async () => {
+    const app = createApp(createCore());
+    await post(app, "/v1/namespaces/team-a");
+    const res = await app.request("/v1/namespaces/team-a/workspaces/w");
+    expect(res.status).toBe(404);
+  });
+});

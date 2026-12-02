@@ -20,5 +20,10 @@ export const workspaceRoutes = (core: Core) => {
     return result.ok ? c.json(result.value, 201) : coreError(c, result.error);
   });
 
+  app.get("/namespaces/:ns/workspaces/:key", async (c) => {
+    const result = await core.workspaces.get(ctxOf(c), c.req.param("ns"), c.req.param("key"));
+    return result.ok ? c.json(result.value) : coreError(c, result.error);
+  });
+
   return app;
 };
