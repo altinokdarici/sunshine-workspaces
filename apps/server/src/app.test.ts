@@ -153,3 +153,24 @@ describe("GET /v1/namespaces/:ns/workspaces/:key", () => {
     expect(res.status).toBe(404);
   });
 });
+
+describe("GET /v1/namespaces/:ns/workspaces", () => {
+  it("lists summaries with filters", async () => {
+    const app = createApp(createCore());
+    await post(app, "/v1/namespaces/team-a");
+    await post(app, "/v1/namespaces/team-a/workspaces/a", { labels: { env: "dev" } });
+    await post(app, "/v1/namespaces/team-a/workspaces/b", { labels: { env: "prod" } });
+    const res = await app.request("/v1/namespaces/team-a/workspaces?label=env%3Ddev");
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body).toEqual({ items: [expect.objectContaining({ key: "a" })] });
+    expect(body.items[0]).not.toHaveProperty("image");
+  });
+
+  it("returns 400 for a limit over 200", async () => {
+    const app = createApp(createCore());
+    await post(app, "/v1/namespaces/team-a");
+    const res = await app.request("/v1/namespaces/team-a/workspaces?limit=201");
+    expect(res.status).toBe(400);
+  });
+});

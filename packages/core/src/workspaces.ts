@@ -1,4 +1,10 @@
-import type { CreateWorkspace, Workspace } from "@workspaces/contract";
+import type {
+  CreateWorkspace,
+  Workspace,
+  WorkspaceList,
+  WorkspaceListQuery,
+  WorkspaceSummary,
+} from "@workspaces/contract";
 import type { Ctx } from "./ctx.js";
 import { durationMs } from "./duration.js";
 import { err, ok, type Result } from "./result.js";
@@ -10,6 +16,16 @@ export type WorkspacesDeps = {
 };
 
 const defaults = { image: "default", ttl: "P14D" };
+
+const summary = ({ image: _i, ttl: _t, error: _e, ...rest }: Workspace): WorkspaceSummary => rest;
+
+const parseLabels = (pairs: string[] = []) =>
+  Object.fromEntries(
+    pairs.map((pair) => {
+      const i = pair.indexOf("=");
+      return [pair.slice(0, i), pair.slice(i + 1)];
+    }),
+  );
 
 const expiresAt = (lastActiveAt: string, ttl: string) =>
   new Date(Date.parse(lastActiveAt) + durationMs(ttl)).toISOString();
@@ -47,5 +63,25 @@ export const createWorkspaces = ({ store, now }: WorkspacesDeps) => ({
   async get(_ctx: Ctx, namespace: string, key: string): Promise<Result<Workspace>> {
     const workspace = await store.workspaces.get(namespace, key);
     return workspace ? ok(workspace) : err("NotFound", `Workspace '${key}' not found`);
+  },
+
+  async list(
+    _ctx: Ctx,
+    namespace: string,
+    { state, prefix, label, cursor, limit }: WorkspaceListQuery,
+  ): Promise<Result<WorkspaceList>> {
+    if (!(await store.namespaces.get(namespace))) {
+      return err("NotFound", `Namespace '${namespace}' not found`);
+    }
+    const page = await store.workspaces.list(namespace, {
+      after: cursor,
+      limit: limit + 1,
+      state,
+      prefix,
+      labels: parseLabels(label),
+    });
+    const items = page.slice(0, limit).map(summary);
+    const last = items.at(-1);
+    return ok(page.length > limit && last ? { items, nextCursor: last.key } : { items });
   },
 });

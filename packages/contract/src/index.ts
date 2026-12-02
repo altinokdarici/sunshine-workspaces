@@ -73,6 +73,32 @@ export const CreateWorkspace = z.object({
 });
 export type CreateWorkspace = z.infer<typeof CreateWorkspace>;
 
+export const WorkspaceListQuery = z.object({
+  state: WorkspaceState.optional(),
+  prefix: z.string().optional(),
+  label: z.array(z.string().regex(/^[^=]+=/, "Expected name=value")).optional(),
+  cursor: z.string().optional(),
+  limit: z.coerce.number().int().min(1).max(200).default(50),
+});
+export type WorkspaceListQuery = z.infer<typeof WorkspaceListQuery>;
+
+export const WorkspaceSummary = Workspace.pick({
+  key: true,
+  state: true,
+  labels: true,
+  pendingMessages: true,
+  createdAt: true,
+  lastActiveAt: true,
+  expiresAt: true,
+});
+export type WorkspaceSummary = z.infer<typeof WorkspaceSummary>;
+
+export const WorkspaceList = z.object({
+  items: z.array(WorkspaceSummary),
+  nextCursor: z.string().optional(),
+});
+export type WorkspaceList = z.infer<typeof WorkspaceList>;
+
 export const Problem = z.object({
   type: z.string(),
   title: z.string(),

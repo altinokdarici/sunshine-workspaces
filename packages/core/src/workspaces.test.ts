@@ -73,3 +73,46 @@ describe("workspaces.get", () => {
     expect(await core.workspaces.get(ctx, "missing", "w")).toMatchObject({ ok: false });
   });
 });
+
+describe("workspaces.list", () => {
+  it("pages through workspaces sorted by key", async () => {
+    const core = await setup();
+    for (const key of ["c", "a", "b"]) {
+      await core.workspaces.create(ctx, "team-a", key, {});
+    }
+    const first = await core.workspaces.list(ctx, "team-a", { limit: 2 });
+    expect(first.ok && first.value.items.map((w) => w.key)).toEqual(["a", "b"]);
+    expect(first.ok && first.value.nextCursor).toBe("b");
+
+    const second = await core.workspaces.list(ctx, "team-a", { cursor: "b", limit: 2 });
+    expect(second.ok && second.value.items.map((w) => w.key)).toEqual(["c"]);
+    expect(second.ok && second.value.nextCursor).toBeUndefined();
+  });
+
+  it("filters by prefix and labels", async () => {
+    const core = await setup();
+    await core.workspaces.create(ctx, "team-a", "gh:1", { labels: { env: "dev", team: "x" } });
+    await core.workspaces.create(ctx, "team-a", "gh:2", { labels: { env: "prod" } });
+    await core.workspaces.create(ctx, "team-a", "ado:1", { labels: { env: "dev" } });
+    const result = await core.workspaces.list(ctx, "team-a", {
+      prefix: "gh:",
+      label: ["env=dev"],
+      limit: 50,
+    });
+    expect(result.ok && result.value.items.map((w) => w.key)).toEqual(["gh:1"]);
+  });
+
+  it("only lists the namespace's own workspaces", async () => {
+    const core = await setup();
+    await core.namespaces.create(ctx, "team-b", {});
+    await core.workspaces.create(ctx, "team-b", "w", {});
+    const result = await core.workspaces.list(ctx, "team-a", { limit: 50 });
+    expect(result).toEqual({ ok: true, value: { items: [] } });
+  });
+
+  it("returns NotFound for an unknown namespace", async () => {
+    const core = await setup();
+    const result = await core.workspaces.list(ctx, "missing", { limit: 50 });
+    expect(result).toMatchObject({ ok: false, error: { kind: "NotFound" } });
+  });
+});
