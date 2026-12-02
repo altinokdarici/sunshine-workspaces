@@ -1,4 +1,12 @@
-import type { Namespace, Workspace } from "@workspaces/contract";
+import type { Namespace, Workspace, WorkspaceState } from "@workspaces/contract";
+
+export type WorkspaceListOptions = {
+  after?: string | undefined;
+  limit: number;
+  state?: WorkspaceState | undefined;
+  prefix?: string | undefined;
+  labels?: Record<string, string> | undefined;
+};
 
 export type Store = {
   namespaces: {
@@ -11,6 +19,8 @@ export type Store = {
   workspaces: {
     get(namespace: string, key: string): Promise<Workspace | undefined>;
     put(namespace: string, workspace: Workspace): Promise<void>;
+    /** Workspaces sorted by key, starting after `after`, matching every filter. */
+    list(namespace: string, options: WorkspaceListOptions): Promise<Workspace[]>;
   };
 };
 
@@ -38,6 +48,19 @@ export const createMemoryStore = (): Store => {
       put: async (namespace, workspace) => {
         workspaces.set(id(namespace, workspace.key), workspace);
       },
+      list: async (namespace, { after, limit, state, prefix, labels = {} }) =>
+        [...workspaces.entries()]
+          .filter(([k]) => k.startsWith(`${namespace}/`))
+          .map(([, w]) => w)
+          .filter(
+            (w) =>
+              (after === undefined || w.key > after) &&
+              (state === undefined || w.state === state) &&
+              (prefix === undefined || w.key.startsWith(prefix)) &&
+              Object.entries(labels).every(([name, value]) => w.labels[name] === value),
+          )
+          .sort((a, b) => (a.key < b.key ? -1 : 1))
+          .slice(0, limit),
     },
   };
 };
