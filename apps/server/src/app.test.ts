@@ -257,3 +257,27 @@ describe("PUT /v1/namespaces/:ns/workspaces/:key", () => {
     expect(res.status).toBe(404);
   });
 });
+
+describe("DELETE /v1/namespaces/:ns/workspaces/:key", () => {
+  it("returns 202 then 404", async () => {
+    const app = createApp(createCore());
+    await post(app, "/v1/namespaces/team-a");
+    await post(app, "/v1/namespaces/team-a/workspaces/w");
+    const res = await send(app, "DELETE", "/v1/namespaces/team-a/workspaces/w");
+    expect(res.status).toBe(202);
+    expect(await res.json()).toEqual({
+      key: "w",
+      state: "deleting",
+    });
+    expect((await send(app, "DELETE", "/v1/namespaces/team-a/workspaces/w")).status).toBe(404);
+  });
+
+  it("lets a namespace be deleted once empty", async () => {
+    const app = createApp(createCore());
+    await post(app, "/v1/namespaces/team-a");
+    await post(app, "/v1/namespaces/team-a/workspaces/w");
+    expect((await send(app, "DELETE", "/v1/namespaces/team-a")).status).toBe(409);
+    await send(app, "DELETE", "/v1/namespaces/team-a/workspaces/w");
+    expect((await send(app, "DELETE", "/v1/namespaces/team-a")).status).toBe(204);
+  });
+});

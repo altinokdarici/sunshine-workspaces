@@ -19,6 +19,8 @@ export type Store = {
   workspaces: {
     get(namespace: string, key: string): Promise<Workspace | undefined>;
     put(namespace: string, workspace: Workspace): Promise<void>;
+    delete(namespace: string, key: string): Promise<void>;
+    count(namespace: string): Promise<number>;
     /** Workspaces sorted by key, starting after `after`, matching every filter. */
     list(namespace: string, options: WorkspaceListOptions): Promise<Workspace[]>;
   };
@@ -50,6 +52,13 @@ export const createMemoryStore = (): Store => {
       put: async (namespace, workspace) => {
         workspaces.set(id(namespace, workspace.key), workspace);
       },
+      delete: async (namespace, key) => {
+        workspaces.delete(id(namespace, key));
+      },
+      count: async (namespace) =>
+        [
+          ...workspaces.keys(),
+        ].filter((k) => k.startsWith(`${namespace}/`)).length,
       list: async (namespace, { after, limit, state, prefix, labels = {} }) =>
         [
           ...workspaces.entries(),

@@ -121,4 +121,24 @@ export const createWorkspaces = ({ store, now }: WorkspacesDeps) => ({
     await store.workspaces.put(namespace, workspace);
     return ok(workspace);
   },
+
+  async delete(
+    _ctx: Ctx,
+    namespace: string,
+    key: string,
+  ): Promise<
+    Result<{
+      key: string;
+      state: "deleting";
+    }>
+  > {
+    if (!(await store.workspaces.get(namespace, key))) {
+      return err("NotFound", `Workspace '${key}' not found`);
+    }
+    await store.workspaces.delete(namespace, key);
+    return ok({
+      key,
+      state: "deleting",
+    });
+  },
 });
