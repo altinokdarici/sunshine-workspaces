@@ -73,6 +73,12 @@ export const CreateWorkspace = z.object({
 });
 export type CreateWorkspace = z.infer<typeof CreateWorkspace>;
 
+export const UpdateWorkspace = z.object({
+  ttl: Duration.optional(),
+  labels: Labels.optional(),
+});
+export type UpdateWorkspace = z.infer<typeof UpdateWorkspace>;
+
 export const WorkspaceListQuery = z.object({
   state: WorkspaceState.optional(),
   prefix: z.string().optional(),

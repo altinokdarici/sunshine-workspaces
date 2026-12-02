@@ -1,4 +1,9 @@
-import { CreateWorkspace, WorkspaceKey, WorkspaceListQuery } from "@workspaces/contract";
+import {
+  CreateWorkspace,
+  UpdateWorkspace,
+  WorkspaceKey,
+  WorkspaceListQuery,
+} from "@workspaces/contract";
 import type { Core } from "@workspaces/core";
 import { Hono } from "hono";
 import { coreError, ctxOf, problem } from "./http.js";
@@ -31,6 +36,20 @@ export const workspaceRoutes = (core: Core) => {
 
   app.get("/namespaces/:ns/workspaces/:key", async (c) => {
     const result = await core.workspaces.get(ctxOf(c), c.req.param("ns"), c.req.param("key"));
+    return result.ok ? c.json(result.value) : coreError(c, result.error);
+  });
+
+  app.put("/namespaces/:ns/workspaces/:key", async (c) => {
+    const body = UpdateWorkspace.safeParse(await c.req.json().catch(() => ({})));
+    if (!body.success) {
+      return problem(c, 400, "Invalid", body.error.message);
+    }
+    const result = await core.workspaces.update(
+      ctxOf(c),
+      c.req.param("ns"),
+      c.req.param("key"),
+      body.data,
+    );
     return result.ok ? c.json(result.value) : coreError(c, result.error);
   });
 

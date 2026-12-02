@@ -116,3 +116,31 @@ describe("workspaces.list", () => {
     expect(result).toMatchObject({ ok: false, error: { kind: "NotFound" } });
   });
 });
+
+describe("workspaces.update", () => {
+  it("replaces labels and recomputes expiresAt from a new ttl", async () => {
+    const core = await setup();
+    await core.workspaces.create(ctx, "team-a", "w", { labels: { a: "1" } });
+    const result = await core.workspaces.update(ctx, "team-a", "w", {
+      ttl: "P1D",
+      labels: { b: "2" },
+    });
+    expect(result).toMatchObject({
+      ok: true,
+      value: { ttl: "P1D", labels: { b: "2" }, expiresAt: "2026-01-02T00:00:00.000Z" },
+    });
+  });
+
+  it("keeps the ttl when omitted", async () => {
+    const core = await setup();
+    await core.workspaces.create(ctx, "team-a", "w", { ttl: "P3D" });
+    const result = await core.workspaces.update(ctx, "team-a", "w", {});
+    expect(result).toMatchObject({ ok: true, value: { ttl: "P3D", labels: {} } });
+  });
+
+  it("returns NotFound when missing", async () => {
+    const core = await setup();
+    const result = await core.workspaces.update(ctx, "team-a", "w", {});
+    expect(result).toMatchObject({ ok: false, error: { kind: "NotFound" } });
+  });
+});
