@@ -58,3 +58,18 @@ describe("namespaces.get", () => {
     expect(result).toMatchObject({ ok: false, error: { kind: "NotFound" } });
   });
 });
+
+describe("namespaces.list", () => {
+  it("pages through namespaces sorted by name", async () => {
+    const core = setup();
+    for (const name of ["c", "a", "b"]) {
+      await core.namespaces.create(ctx, name, {});
+    }
+    const first = await core.namespaces.list(ctx, { limit: 2 });
+    expect(first).toMatchObject({ ok: true, value: { nextCursor: "b" } });
+    expect(first.ok && first.value.items.map((n) => n.name)).toEqual(["a", "b"]);
+
+    const second = await core.namespaces.list(ctx, { cursor: "b", limit: 2 });
+    expect(second.ok && second.value).toEqual({ items: [expect.objectContaining({ name: "c" })] });
+  });
+});

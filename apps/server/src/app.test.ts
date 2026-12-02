@@ -71,3 +71,20 @@ describe("GET /v1/namespaces/:ns", () => {
     expect(res.status).toBe(404);
   });
 });
+
+describe("GET /v1/namespaces", () => {
+  it("lists namespaces with a cursor", async () => {
+    const app = createApp(createCore());
+    await post(app, "/v1/namespaces/a");
+    await post(app, "/v1/namespaces/b");
+    const res = await app.request("/v1/namespaces?limit=1");
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ items: [{ name: "a" }], nextCursor: "a" });
+  });
+
+  it("returns 400 for an invalid limit", async () => {
+    const app = createApp(createCore());
+    const res = await app.request("/v1/namespaces?limit=0");
+    expect(res.status).toBe(400);
+  });
+});

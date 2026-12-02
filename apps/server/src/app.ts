@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import {
   CreateNamespace,
+  ListQuery,
   NamespaceName,
   type Problem,
   UpdateNamespace,
@@ -56,6 +57,15 @@ export const createApp = (core: Core) => {
     }
 
     const result = await core.namespaces.update(ctxOf(c), name.data, body.data);
+    return result.ok ? c.json(result.value) : coreError(c, result.error);
+  });
+
+  app.get("/namespaces", async (c) => {
+    const query = ListQuery.safeParse(c.req.query());
+    if (!query.success) {
+      return problem(c, 400, "Invalid", query.error.message);
+    }
+    const result = await core.namespaces.list(ctxOf(c), query.data);
     return result.ok ? c.json(result.value) : coreError(c, result.error);
   });
 
