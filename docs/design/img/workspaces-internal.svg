@@ -1,0 +1,107 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="930" viewBox="0 0 1200 930" font-family="Segoe UI, Helvetica, Arial, sans-serif">
+<defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#495057"/></marker></defs>
+<rect width="1200" height="930" fill="#ffffff"/>
+<g font-size="13" font-weight="600" fill="#868e96" letter-spacing="1.5"><text x="120" y="40" text-anchor="middle">CALLERS</text><text x="585" y="40" text-anchor="middle">WORKSPACES SERVICE (one Node process)</text><text x="1065" y="40" text-anchor="middle">EXTERNAL</text></g>
+<rect x="30" y="80" width="180" height="70" rx="10" fill="#e7f5ff" stroke="#339af0" stroke-width="1.5"/>
+<text x="120.0" y="106" text-anchor="middle" font-size="16" font-weight="700" fill="#212529">Integrations</text>
+<text x="120.0" y="126" text-anchor="middle" font-size="12" fill="#495057">GitHub · ADO</text>
+<rect x="30" y="175" width="180" height="70" rx="10" fill="#e6fcf5" stroke="#12b886" stroke-width="1.5"/>
+<text x="120.0" y="201" text-anchor="middle" font-size="16" font-weight="700" fill="#212529">MCP clients</text>
+<text x="120.0" y="221" text-anchor="middle" font-size="12" fill="#495057">any agent/client</text>
+<rect x="30" y="270" width="180" height="70" rx="10" fill="#f3f0ff" stroke="#7950f2" stroke-width="1.5"/>
+<text x="120.0" y="296" text-anchor="middle" font-size="16" font-weight="700" fill="#212529">SDK / CLI</text>
+<text x="120.0" y="316" text-anchor="middle" font-size="12" fill="#495057">typed client</text>
+<rect x="30" y="365" width="180" height="70" rx="10" fill="#fff0f6" stroke="#e64980" stroke-width="1.5"/>
+<text x="120.0" y="391" text-anchor="middle" font-size="16" font-weight="700" fill="#212529">Web UI</text>
+<text x="120.0" y="411" text-anchor="middle" font-size="12" fill="#495057">React · Rsbuild</text>
+<rect x="260" y="60" width="650" height="850" rx="16" fill="#fff9db" stroke="#f59f00" stroke-width="2.5"/>
+<text x="585" y="88" text-anchor="middle" font-size="12" font-weight="600" fill="#7c5300" letter-spacing="1">TRANSPORTS (thin adapters)</text>
+<rect x="285" y="98" width="290" height="72" rx="10" fill="#ffffff" stroke="#fcc419" stroke-width="1.5"/>
+<text x="430" y="124" text-anchor="middle" font-size="16" font-weight="700" fill="#212529">HTTP  /v1</text>
+<text x="430" y="144" text-anchor="middle" font-size="12" fill="#495057">routes · problem+json · OpenAPI</text>
+<text x="430" y="160" text-anchor="middle" font-size="12" fill="#495057">builds ctx · serves Web UI</text>
+<rect x="590" y="98" width="140" height="72" rx="10" fill="#ffffff" stroke="#fcc419" stroke-width="1.5"/>
+<text x="660" y="128" text-anchor="middle" font-size="16" font-weight="700" fill="#212529">MCP</text>
+<text x="660" y="148" text-anchor="middle" font-size="12" fill="#495057">tools → core</text>
+<rect x="745" y="98" width="140" height="72" rx="10" fill="#ffffff" stroke="#adb5bd" stroke-width="1.5" stroke-dasharray="5 4"/>
+<text x="815" y="128" text-anchor="middle" font-size="16" font-weight="700" fill="#868e96">Future</text>
+<text x="815" y="148" text-anchor="middle" font-size="12" fill="#868e96">gRPC · in-process</text>
+<line x1="430" y1="170" x2="430" y2="200" stroke="#495057" stroke-width="1.8" marker-end="url(#ar)"/>
+<line x1="660" y1="170" x2="660" y2="200" stroke="#495057" stroke-width="1.8" marker-end="url(#ar)"/>
+<line x1="815" y1="170" x2="815" y2="200" stroke="#495057" stroke-width="1.8" stroke-dasharray="5 4" marker-end="url(#ar)"/>
+<rect x="285" y="200" width="600" height="72" rx="10" fill="#fff3bf" stroke="#f59f00" stroke-width="2"/>
+<text x="585" y="226" text-anchor="middle" font-size="16" font-weight="700" fill="#7c5300">Core API  (no HTTP)</text>
+<text x="585" y="246" text-anchor="middle" font-size="12" fill="#495057">createWorkspace(ctx, input) · postMessage(ctx, key, msg) · …</text>
+<text x="585" y="262" text-anchor="middle" font-size="12" fill="#495057">zod input · namespace scoping · typed errors (NotFound, Conflict, …)</text>
+<line x1="210" y1="115" x2="285" y2="125" stroke="#495057" stroke-width="1.8" marker-end="url(#ar)"/>
+<path d="M210,210 C250,210 255,180 260,178 L560,178 C575,178 590,175 610,170" fill="none" stroke="#495057" stroke-width="1.8" marker-end="url(#ar)"/>
+<line x1="210" y1="305" x2="285" y2="145" stroke="#495057" stroke-width="1.8" marker-end="url(#ar)"/>
+<line x1="210" y1="400" x2="285" y2="160" stroke="#495057" stroke-width="1.8" marker-end="url(#ar)"/>
+<g transform="translate(0,70)">
+<rect x="285" y="222" width="190" height="90" rx="10" fill="#ffffff" stroke="#fcc419" stroke-width="1.5"/>
+<text x="380.0" y="248" text-anchor="middle" font-size="16" font-weight="700" fill="#212529">Namespaces</text>
+<text x="380.0" y="268" text-anchor="middle" font-size="12" fill="#495057">CRUD · labels</text>
+<text x="380.0" y="285" text-anchor="middle" font-size="12" fill="#495057">limits (TBD)</text>
+<rect x="490" y="222" width="190" height="90" rx="10" fill="#ffffff" stroke="#fcc419" stroke-width="1.5"/>
+<text x="585.0" y="248" text-anchor="middle" font-size="16" font-weight="700" fill="#212529">Workspaces</text>
+<text x="585.0" y="268" text-anchor="middle" font-size="12" fill="#495057">create · update · delete</text>
+<text x="585.0" y="285" text-anchor="middle" font-size="12" fill="#495057">state · TTL · image</text>
+<rect x="695" y="222" width="190" height="90" rx="10" fill="#ffffff" stroke="#fcc419" stroke-width="1.5"/>
+<text x="790.0" y="248" text-anchor="middle" font-size="16" font-weight="700" fill="#212529">Inbox</text>
+<text x="790.0" y="268" text-anchor="middle" font-size="12" fill="#495057">append message</text>
+<text x="790.0" y="285" text-anchor="middle" font-size="12" fill="#495057">ordered · dedup · status</text>
+<line x1="380" y1="202" x2="380" y2="222" stroke="#495057" stroke-width="1.8" marker-end="url(#ar)"/>
+<line x1="585" y1="202" x2="585" y2="222" stroke="#495057" stroke-width="1.8" marker-end="url(#ar)"/>
+<line x1="790" y1="202" x2="790" y2="222" stroke="#495057" stroke-width="1.8" marker-end="url(#ar)"/>
+<text x="585" y="344" text-anchor="middle" font-size="12" font-weight="600" fill="#7c5300" letter-spacing="1">RUNTIME</text>
+<rect x="285" y="354" width="395" height="110" rx="10" fill="#fff3bf" stroke="#f59f00" stroke-width="1.5"/>
+<text x="482.5" y="380" text-anchor="middle" font-size="16" font-weight="700" fill="#7c5300">Orchestrator</text>
+<text x="482.5" y="400" text-anchor="middle" font-size="12" fill="#495057">per-workspace loop, single owner (lease)</text>
+<text x="482.5" y="417" text-anchor="middle" font-size="12" fill="#495057">wake box → deliver message → collect → idle → hibernate</text>
+<rect x="695" y="354" width="190" height="110" rx="10" fill="#fff3bf" stroke="#f59f00" stroke-width="1.5"/>
+<text x="790.0" y="380" text-anchor="middle" font-size="16" font-weight="700" fill="#7c5300">Reaper</text>
+<text x="790.0" y="400" text-anchor="middle" font-size="12" fill="#495057">TTL expiry · idle</text>
+<text x="790.0" y="417" text-anchor="middle" font-size="12" fill="#495057">orphan GC · retries</text>
+<line x1="790" y1="312" x2="560" y2="354" stroke="#495057" stroke-width="1.8" marker-end="url(#ar)"/>
+<text x="700" y="343" text-anchor="middle" font-size="12" fill="#495057">doorbell</text>
+<line x1="585" y1="312" x2="520" y2="354" stroke="#495057" stroke-width="1.8" marker-end="url(#ar)"/>
+<rect x="285" y="496" width="395" height="130" rx="10" fill="#ffe8cc" stroke="#fd7e14" stroke-width="1.5"/>
+<text x="482.5" y="522" text-anchor="middle" font-size="16" font-weight="700" fill="#a94a00">Box Manager</text>
+<text x="482.5" y="542" text-anchor="middle" font-size="12" fill="#495057">create · rehydrate · hibernate · delete</text>
+<text x="482.5" y="559" text-anchor="middle" font-size="12" fill="#495057">leases + epochs · capabilities</text>
+<text x="482.5" y="590" text-anchor="middle" font-size="12" fill="#495057">one built-in backend (behind an interface)</text>
+<rect x="695" y="496" width="190" height="130" rx="10" fill="#ffe8cc" stroke="#fd7e14" stroke-width="1.5"/>
+<text x="790.0" y="522" text-anchor="middle" font-size="16" font-weight="700" fill="#a94a00">Agent channel</text>
+<text x="790.0" y="542" text-anchor="middle" font-size="12" fill="#495057">send message</text>
+<text x="790.0" y="559" text-anchor="middle" font-size="12" fill="#495057">stream output · status</text>
+<line x1="430" y1="464" x2="430" y2="496" stroke="#495057" stroke-width="1.8" marker-end="url(#ar)"/>
+<line x1="640" y1="464" x2="760" y2="496" stroke="#495057" stroke-width="1.8" marker-end="url(#ar)"/>
+<line x1="790" y1="464" x2="790" y2="496" stroke="#495057" stroke-width="1.8" marker-end="url(#ar)"/>
+<rect x="285" y="660" width="600" height="70" rx="10" fill="#e9ecef" stroke="#868e96" stroke-width="1.5"/>
+<text x="585.0" y="686" text-anchor="middle" font-size="16" font-weight="700" fill="#212529">Store interface</text>
+<text x="585.0" y="706" text-anchor="middle" font-size="12" fill="#495057">records · inbox · leases   —   SQLite (node:sqlite) local · Cosmos DB / Postgres hosted</text>
+<rect x="285" y="750" width="600" height="70" rx="10" fill="#e9ecef" stroke="#868e96" stroke-width="1.5"/>
+<text x="585.0" y="776" text-anchor="middle" font-size="16" font-weight="700" fill="#212529">Telemetry</text>
+<text x="585.0" y="796" text-anchor="middle" font-size="12" fill="#495057">OpenTelemetry traces, metrics, logs · usage queries (TBD)</text>
+<line x1="300" y1="312" x2="300" y2="660" stroke="#495057" stroke-width="1.8" stroke-dasharray="6 4" marker-end="url(#ar)"/>
+<line x1="870" y1="312" x2="870" y2="660" stroke="#495057" stroke-width="1.8" stroke-dasharray="6 4" marker-end="url(#ar)"/>
+<rect x="960" y="300" width="210" height="120" rx="10" fill="#e7f5ff" stroke="#1c7ed6" stroke-width="1.5"/>
+<text x="1065.0" y="326" text-anchor="middle" font-size="16" font-weight="700" fill="#1864ab">Box</text>
+<text x="1065.0" y="346" text-anchor="middle" font-size="12" fill="#495057">container / sandbox</text>
+<text x="1065.0" y="363" text-anchor="middle" font-size="12" fill="#495057">Agent Host (Copilot CLI ext)</text>
+<rect x="960" y="520" width="210" height="90" rx="10" fill="#f8f9fa" stroke="#868e96" stroke-width="1.5"/>
+<text x="1065.0" y="546" text-anchor="middle" font-size="16" font-weight="700" fill="#212529">Compute</text>
+<text x="1065.0" y="566" text-anchor="middle" font-size="12" fill="#495057">containers</text>
+<rect x="960" y="660" width="210" height="70" rx="10" fill="#f8f9fa" stroke="#868e96" stroke-width="1.5"/>
+<text x="1065.0" y="686" text-anchor="middle" font-size="16" font-weight="700" fill="#212529">Database</text>
+<text x="1065.0" y="706" text-anchor="middle" font-size="12" fill="#495057">SQLite file · Cosmos · PG</text>
+<rect x="960" y="750" width="210" height="70" rx="10" fill="#f8f9fa" stroke="#868e96" stroke-width="1.5"/>
+<text x="1065.0" y="776" text-anchor="middle" font-size="16" font-weight="700" fill="#212529">Monitoring</text>
+<text x="1065.0" y="796" text-anchor="middle" font-size="12" fill="#495057">OTLP · Azure Monitor</text>
+<line x1="885" y1="560" x2="960" y2="400" stroke="#495057" stroke-width="1.8" marker-end="url(#ar)"/>
+<text x="930" y="470" text-anchor="middle" font-size="12" fill="#495057">messages / output</text>
+<path d="M482,626 L482,643 L930,643 L930,590 L960,590" fill="none" stroke="#495057" stroke-width="1.8" marker-end="url(#ar)"/>
+<line x1="885" y1="695" x2="960" y2="695" stroke="#495057" stroke-width="1.8" marker-end="url(#ar)"/>
+<line x1="885" y1="785" x2="960" y2="785" stroke="#495057" stroke-width="1.8" marker-end="url(#ar)"/>
+</g>
+</svg>
