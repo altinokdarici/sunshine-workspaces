@@ -258,6 +258,28 @@ importers:
         specifier: 'catalog:'
         version: 7.0.2
 
+  packages/box:
+    devDependencies:
+      '@types/node':
+        specifier: 'catalog:'
+        version: 26.6.11
+      typescript:
+        specifier: 'catalog:'
+        version: 7.0.2
+
+  packages/box-docker:
+    dependencies:
+      '@workspaces/box':
+        specifier: workspace:*
+        version: link:../box
+    devDependencies:
+      '@types/node':
+        specifier: 'catalog:'
+        version: 26.6.11
+      typescript:
+        specifier: 'catalog:'
+        version: 7.0.2
+
   packages/contract:
     dependencies:
       zod:
