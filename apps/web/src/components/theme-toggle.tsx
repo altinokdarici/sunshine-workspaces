@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { Icon } from "./icon.js";
 
 type Theme = "system" | "light" | "dark";
 const themes: Theme[] = [
@@ -6,6 +7,12 @@ const themes: Theme[] = [
   "light",
   "dark",
 ];
+
+const iconFor = {
+  system: "monitor",
+  light: "sun",
+  dark: "moon",
+} as const;
 
 const readTheme = (): Theme => {
   try {
@@ -34,17 +41,20 @@ export const ThemeToggle = () => {
     pref,
   ]);
   return (
-    <div className="segmented" role="radiogroup" aria-label="Theme">
+    <div className="theme-toggle" role="radiogroup" aria-label="Theme">
       {themes.map((t) => (
-        <label key={t}>
+        <label key={t} title={`${t[0]?.toUpperCase()}${t.slice(1)} theme`}>
           <input
             type="radio"
             name="theme"
             value={t}
             checked={t === pref}
+            aria-label={`${t} theme`}
             onChange={() => setPref(t)}
           />
-          <span>{t[0]?.toUpperCase() + t.slice(1)}</span>
+          <span>
+            <Icon name={iconFor[t]} size={15} stroke={1.8} />
+          </span>
         </label>
       ))}
     </div>

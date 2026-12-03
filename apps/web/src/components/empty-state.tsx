@@ -5,16 +5,18 @@ export const EmptyState = ({
   icon,
   heading,
   children,
+  tone,
 }: {
+  tone?: "error";
   icon: keyof typeof icons;
   heading: string;
   children: ReactNode;
 }) => (
-  <div className="card empty">
+  <div className={tone ? `empty empty-${tone}` : "empty"}>
     <div className="empty-icon">
       <Icon name={icon} size={22} />
     </div>
     <h2>{heading}</h2>
-    <p className="muted">{children}</p>
+    <p>{children}</p>
   </div>
 );

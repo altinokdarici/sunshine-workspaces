@@ -1,22 +1,54 @@
 import type { WorkspaceSummary } from "@workspaces/contract";
-import { relativeTime } from "../lib/format.js";
+import { Fragment } from "react";
+import { formatLabels, shortRelative } from "../lib/format.js";
 import { href } from "../lib/router.js";
-import { LabelChips } from "./label-chips.js";
+import { Icon } from "./icon.js";
 import { Link } from "./link.js";
 import { StatusDot } from "./status-dot.js";
 
-export const WorkspaceRow = ({ ns, w }: { ns: string; w: WorkspaceSummary }) => (
-  <Link to={href(`/w/${encodeURIComponent(w.key)}`, ns)}>
-    <span className="row">
+const Sep = () => <span className="sep">·</span>;
+
+export const WorkspaceRow = ({ ns, w }: { ns: string; w: WorkspaceSummary }) => {
+  const subtitle = [
+    Object.keys(w.labels).length ? formatLabels(w.labels).replaceAll(", ", " · ") : null,
+    `expires ${shortRelative(w.expiresAt)}`,
+  ].filter((s): s is string => Boolean(s));
+  return (
+    <Link
+      to={href(`/w/${encodeURIComponent(w.key)}`, ns)}
+      className={w.state === "deleting" ? "row closed" : "row"}
+    >
       <StatusDot state={w.state} />
       <span className="row-main">
-        <span className="mono key">{w.key}</span>
-        <LabelChips labels={w.labels} />
+        <span className="row-title">{w.key}</span>
+        <span className="row-sub">
+          {subtitle.map((s, i) => (
+            <Fragment key={s}>
+              {i > 0 ? <Sep /> : null}
+              {s}
+            </Fragment>
+          ))}
+        </span>
       </span>
-      <span className="row-meta muted">
-        <span title={w.lastActiveAt}>active {relativeTime(w.lastActiveAt)}</span>
-        <span title={w.expiresAt}>expires {relativeTime(w.expiresAt)}</span>
+      {w.state === "failed" ? (
+        <span className="row-error" title="Failed">
+          <Icon name="error" size={15} />
+        </span>
+      ) : null}
+      {w.state === "running" ? (
+        <span className="row-live">
+          <span className="pulse" />
+          Running
+        </span>
+      ) : null}
+      {w.pendingMessages > 0 ? (
+        <span className="row-metrics">
+          <b>{w.pendingMessages}</b> pending
+        </span>
+      ) : null}
+      <span className="row-time" title={w.lastActiveAt}>
+        {shortRelative(w.lastActiveAt)}
       </span>
-    </span>
-  </Link>
-);
+    </Link>
+  );
+};

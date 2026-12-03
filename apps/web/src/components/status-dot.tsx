@@ -1,6 +1,17 @@
 import type { WorkspaceState } from "@workspaces/contract";
-import { stateTone } from "../lib/format.js";
+import { dotVariant, stateTone } from "../lib/format.js";
 
-export const StatusDot = ({ state }: { state: WorkspaceState }) => (
-  <span className={`dot tone-${stateTone(state)}`} title={state} role="img" aria-label={state} />
+export const StatusDot = ({ state, label = true }: { state: WorkspaceState; label?: boolean }) => (
+  <span
+    className={`dot dot-${dotVariant(state)} tone-${stateTone(state)}`}
+    {...(label
+      ? {
+          role: "img",
+          "aria-label": state,
+          title: state,
+        }
+      : {
+          "aria-hidden": true,
+        })}
+  />
 );

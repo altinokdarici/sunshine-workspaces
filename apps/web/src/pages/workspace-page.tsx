@@ -5,12 +5,12 @@ import { Badge } from "../components/badge.js";
 import { Banner } from "../components/banner.js";
 import { EditWorkspaceForm } from "../components/edit-workspace-form.js";
 import { EmptyState } from "../components/empty-state.js";
-import { FieldRow } from "../components/field-row.js";
-import { Icon } from "../components/icon.js";
+import { InfoCell } from "../components/info-cell.js";
 import { LabelChips } from "../components/label-chips.js";
 import { Link } from "../components/link.js";
-import { RelativeTime } from "../components/relative-time.js";
 import { SkeletonRows } from "../components/skeleton-rows.js";
+import { Stat } from "../components/stat.js";
+import { shortRelative } from "../lib/format.js";
 import { href, navigate } from "../lib/router.js";
 
 type Load =
@@ -65,8 +65,7 @@ export const WorkspacePage = ({ ns, wsKey }: { ns: string; wsKey: string }) => {
 
   const back = (
     <Link to={href("/", ns)} className="back">
-      <Icon name="back" size={14} />
-      Workspaces
+      ← Workspaces
     </Link>
   );
 
@@ -87,7 +86,7 @@ export const WorkspacePage = ({ ns, wsKey }: { ns: string; wsKey: string }) => {
             No workspace <code>{wsKey}</code> in namespace <code>{ns}</code>.
           </EmptyState>
         ) : (
-          <EmptyState icon="alert" heading="Couldn't load workspace">
+          <EmptyState icon="alert" tone="error" heading="Couldn't load workspace">
             {load.text}
           </EmptyState>
         )}
@@ -108,9 +107,41 @@ export const WorkspacePage = ({ ns, wsKey }: { ns: string; wsKey: string }) => {
     }
   };
 
+  const when = (iso: string) => new Date(iso).toLocaleString();
   return (
     <>
       {back}
+      <div className="detail-head">
+        <div className="title-row">
+          <h1>{w.key}</h1>
+          <Badge state={w.state} />
+          <div className="spacer" />
+          {editing ? null : (
+            <button type="button" className="btn" onClick={() => setEditing(true)}>
+              Edit
+            </button>
+          )}
+          <button type="button" className="btn danger" onClick={onDelete}>
+            Delete
+          </button>
+        </div>
+        <p className="subline">
+          Namespace {ns}
+          <span className="sep">·</span>
+          Created {shortRelative(w.createdAt)}
+        </p>
+        <div className="stats">
+          <Stat label="Created" value={shortRelative(w.createdAt)} sub={when(w.createdAt)} />
+          <Stat
+            label="Last active"
+            value={shortRelative(w.lastActiveAt)}
+            sub={when(w.lastActiveAt)}
+          />
+          <Stat label="Expires" value={shortRelative(w.expiresAt)} sub={when(w.expiresAt)} />
+          <Stat label="TTL" value={w.ttl} sub="idle time before expiry" />
+          <Stat label="Pending" value={w.pendingMessages} sub="messages" />
+        </div>
+      </div>
       {notice ? <Banner>{notice}</Banner> : null}
       {w.error ? (
         <Banner>
@@ -118,19 +149,6 @@ export const WorkspacePage = ({ ns, wsKey }: { ns: string; wsKey: string }) => {
           {w.error.detail ? `: ${w.error.detail}` : ""}
         </Banner>
       ) : null}
-      <div className="page-head">
-        <h1 className="mono key-title">{w.key}</h1>
-        <Badge state={w.state} />
-        <div className="spacer" />
-        {editing ? null : (
-          <button type="button" className="btn" onClick={() => setEditing(true)}>
-            Edit
-          </button>
-        )}
-        <button type="button" className="btn danger" onClick={onDelete}>
-          Delete
-        </button>
-      </div>
       {editing ? (
         <EditWorkspaceForm
           ns={ns}
@@ -146,31 +164,18 @@ export const WorkspacePage = ({ ns, wsKey }: { ns: string; wsKey: string }) => {
           }}
         />
       ) : (
-        <dl className="card fields">
-          <FieldRow label="Image">
+        <div className="info-grid">
+          <InfoCell label="Image">
             <span className="mono">{w.image}</span>
-          </FieldRow>
-          <FieldRow label="TTL">
-            <span className="mono">{w.ttl}</span>
-          </FieldRow>
-          <FieldRow label="Labels">
+          </InfoCell>
+          <InfoCell label="Labels">
             {Object.keys(w.labels).length ? (
               <LabelChips labels={w.labels} />
             ) : (
-              <span className="muted">none</span>
+              <span className="faint">none</span>
             )}
-          </FieldRow>
-          <FieldRow label="Created">
-            <RelativeTime iso={w.createdAt} />
-          </FieldRow>
-          <FieldRow label="Last active">
-            <RelativeTime iso={w.lastActiveAt} />
-          </FieldRow>
-          <FieldRow label="Expires">
-            <RelativeTime iso={w.expiresAt} />
-          </FieldRow>
-          <FieldRow label="Pending messages">{w.pendingMessages}</FieldRow>
-        </dl>
+          </InfoCell>
+        </div>
       )}
     </>
   );

@@ -113,3 +113,61 @@ export const formatLabels = (labels: Labels) =>
   Object.entries(labels)
     .map(([k, v]) => `${k}=${v}`)
     .join(", ");
+
+const shortUnits: [
+  string,
+  number,
+][] = [
+  [
+    "y",
+    365 * 86_400_000,
+  ],
+  [
+    "mo",
+    30 * 86_400_000,
+  ],
+  [
+    "d",
+    86_400_000,
+  ],
+  [
+    "h",
+    3_600_000,
+  ],
+  [
+    "m",
+    60_000,
+  ],
+];
+
+/** Compact relative time: "5m ago", "in 14d", "now". */
+export const shortRelative = (iso: string, now = Date.now()) => {
+  const ms = Date.parse(iso);
+  if (Number.isNaN(ms)) {
+    return iso;
+  }
+  const diff = ms - now;
+  const abs = Math.abs(diff);
+  if (abs < 60_000) {
+    return "now";
+  }
+  const [unit, size] = shortUnits.find(([, s]) => abs >= s) ?? [
+    "m",
+    60_000,
+  ];
+  const n = `${Math.floor(abs / size)}${unit}`;
+  return diff < 0 ? `${n} ago` : `in ${n}`;
+};
+
+/** Shape of the status dot: pulsing, hollow (idle) or square (closing). */
+export const dotVariant = (state: WorkspaceState) =>
+  state === "running" || state === "creating"
+    ? "live"
+    : state === "hibernated"
+      ? "hollow"
+      : state === "deleting"
+        ? "closed"
+        : "solid";
+
+export const isActive = (state: WorkspaceState) =>
+  state === "ready" || state === "running" || state === "creating";

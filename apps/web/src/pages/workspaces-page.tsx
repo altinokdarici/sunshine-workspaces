@@ -7,7 +7,7 @@ import { EmptyState } from "../components/empty-state.js";
 import { Icon } from "../components/icon.js";
 import { SkeletonRows } from "../components/skeleton-rows.js";
 import { WorkspaceRow } from "../components/workspace-row.js";
-import { pollDelay } from "../lib/format.js";
+import { isActive, pollDelay } from "../lib/format.js";
 import { setParams } from "../lib/router.js";
 
 const states: WorkspaceState[] = [
@@ -178,7 +178,7 @@ export const WorkspacesPage = ({ ns, url }: { ns: string; url: URL }) => {
         Pick another namespace from the top bar.
       </EmptyState>
     ) : (
-      <EmptyState icon="alert" heading="Couldn't load workspaces">
+      <EmptyState icon="alert" tone="error" heading="Couldn't load workspaces">
         {list.error.text}
       </EmptyState>
     )
@@ -210,54 +210,57 @@ export const WorkspacesPage = ({ ns, url }: { ns: string; url: URL }) => {
 
   return (
     <>
-      <div className="page-head">
-        <h1>
-          Workspaces{" "}
-          <span className="count">
-            {list.loaded ? `${list.items.length}${list.nextCursor ? "+" : ""}` : ""}
-          </span>
-        </h1>
-        <div className="spacer" />
-        <button type="button" className="btn primary" onClick={() => setCreating(true)}>
-          <Icon name="plus" size={14} />
-          New workspace
-        </button>
-      </div>
-      <div className="toolbar">
-        <div className="search">
-          <Icon name="search" size={14} />
-          <input
-            type="search"
-            placeholder="Filter by key prefix"
-            aria-label="Search workspaces"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-          />
+      <div className="list-head">
+        <div>
+          <h1>Workspaces</h1>
+          <p className="list-count">
+            {list.loaded
+              ? `${list.items.length}${list.nextCursor ? "+" : ""} workspaces · ${list.items.filter((w) => isActive(w.state)).length} active`
+              : "\u00a0"}
+          </p>
         </div>
-        <select
-          aria-label="State"
-          value={state}
-          onChange={(e) =>
-            setParams({
-              state: e.target.value || undefined,
-            })
-          }
-        >
-          <option value="">All states</option>
-          {states.map((s) => (
-            <option key={s} value={s}>
-              {s}
-            </option>
-          ))}
-        </select>
-        <button
-          type="button"
-          className="btn icon"
-          aria-label="Refresh"
-          onClick={() => void load(true)}
-        >
-          <Icon name="refresh" size={14} />
-        </button>
+        <div className="toolbar">
+          <label className="search-pill">
+            <Icon name="search" size={16} />
+            <input
+              type="search"
+              placeholder="Search workspaces"
+              aria-label="Search workspaces"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+            />
+          </label>
+          <select
+            className="select-pill"
+            aria-label="State"
+            value={state}
+            onChange={(e) =>
+              setParams({
+                state: e.target.value || undefined,
+              })
+            }
+          >
+            <option value="">All states</option>
+            {states.map((s) => (
+              <option key={s} value={s}>
+                {s}
+              </option>
+            ))}
+          </select>
+          <button
+            type="button"
+            className="btn-icon round refresh"
+            aria-label="Refresh"
+            title="Refresh"
+            onClick={() => void load(true)}
+          >
+            <Icon name="refresh" size={16} />
+          </button>
+          <button type="button" className="btn primary" onClick={() => setCreating(true)}>
+            <Icon name="plus" size={14} />
+            New workspace
+          </button>
+        </div>
       </div>
       {creating ? <CreateWorkspaceForm ns={ns} onClose={() => setCreating(false)} /> : null}
       {body}

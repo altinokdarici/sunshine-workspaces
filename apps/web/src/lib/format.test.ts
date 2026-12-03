@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { listQuery, parseLabels, pollDelay, relativeTime, stateTone } from "./format.js";
+import {
+  dotVariant,
+  listQuery,
+  parseLabels,
+  pollDelay,
+  relativeTime,
+  shortRelative,
+  stateTone,
+} from "./format.js";
 
 describe("relativeTime", () => {
   const now = Date.parse("2026-01-10T12:00:00Z");
@@ -59,5 +67,23 @@ describe("parseLabels", () => {
   });
   it("rejects items without a name", () => {
     expect(parseLabels("=1")).toBeTypeOf("string");
+  });
+});
+
+describe("shortRelative", () => {
+  const now = Date.parse("2026-01-10T12:00:00Z");
+  it("formats compactly", () => {
+    expect(shortRelative("2026-01-10T11:55:00Z", now)).toBe("5m ago");
+    expect(shortRelative("2026-01-24T12:00:00Z", now)).toBe("in 14d");
+    expect(shortRelative("2026-01-10T12:00:20Z", now)).toBe("now");
+  });
+});
+
+describe("dotVariant", () => {
+  it("picks a dot shape per state", () => {
+    expect(dotVariant("running")).toBe("live");
+    expect(dotVariant("hibernated")).toBe("hollow");
+    expect(dotVariant("deleting")).toBe("closed");
+    expect(dotVariant("ready")).toBe("solid");
   });
 });

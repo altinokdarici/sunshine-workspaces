@@ -17,9 +17,13 @@ export const NamespacePicker = ({ ns }: { ns: string }) => {
         ...names,
       ];
   return (
-    <label className="ns-picker">
-      <span className="muted">Namespace</span>
-      <select value={ns} onChange={(e) => navigate(href("/", e.target.value))}>
+    <label className="ns-picker" title="Namespace">
+      <span className="ns-prefix">ns</span>
+      <select
+        aria-label="Namespace"
+        value={ns}
+        onChange={(e) => navigate(href("/", e.target.value))}
+      >
         {options.map((n) => (
           <option key={n} value={n}>
             {n}
