@@ -17,7 +17,7 @@
 <rect x="260" y="60" width="650" height="850" rx="16" fill="#fff9db" stroke="#f59f00" stroke-width="2.5"/>
 <text x="585" y="88" text-anchor="middle" font-size="12" font-weight="600" fill="#7c5300" letter-spacing="1">TRANSPORTS (thin adapters)</text>
 <rect x="285" y="98" width="290" height="72" rx="10" fill="#ffffff" stroke="#fcc419" stroke-width="1.5"/>
-<text x="430" y="124" text-anchor="middle" font-size="16" font-weight="700" fill="#212529">HTTP  /v1</text>
+<text x="430" y="124" text-anchor="middle" font-size="16" font-weight="700" fill="#212529">HTTP  /api/v1</text>
 <text x="430" y="144" text-anchor="middle" font-size="12" fill="#495057">routes · problem+json · OpenAPI</text>
 <text x="430" y="160" text-anchor="middle" font-size="12" fill="#495057">builds ctx · serves Web UI</text>
 <rect x="590" y="98" width="140" height="72" rx="10" fill="#ffffff" stroke="#fcc419" stroke-width="1.5"/>
