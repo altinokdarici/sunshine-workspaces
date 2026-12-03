@@ -6,6 +6,7 @@ HTTP server for the Workspaces Service. A thin Hono layer around `@workspaces/co
 
 - `WORKSPACES_PORT` (8080), `WORKSPACES_HOST` (127.0.0.1).
 - `WORKSPACES_BOX`: `docker` (default) or `fake` (in-memory, no Docker needed).
+- `WORKSPACES_WEB_ROOT` (`apps/web/dist/public`): built web UI, served at `/`. Paths outside `/api` that match no file fall back to `index.html` for client routing.
 - `WORKSPACES_DEFAULT_IMAGE` (`alpine:3`): image used for workspaces created with image `default`.
 
 ## Boundaries

@@ -1,7 +1,10 @@
+import { fileURLToPath } from "node:url";
 import { serve } from "@hono/node-server";
+import { serveStatic } from "@hono/node-server/serve-static";
 import { type BoxRuntime, createFakeRuntime } from "@workspaces/box";
 import { createDockerRuntime } from "@workspaces/box-docker";
 import { createCore } from "@workspaces/core";
+import { Hono } from "hono";
 import { createApp } from "./app.js";
 
 const port = Number(process.env.WORKSPACES_PORT ?? 8080);
@@ -29,9 +32,30 @@ await core.namespaces.create(
   {},
 );
 
+const webRoot =
+  process.env.WORKSPACES_WEB_ROOT ??
+  fileURLToPath(new URL("../../web/dist/public", import.meta.url));
+
+const app = new Hono()
+  .route("/", createApp(core))
+  .use("*", async (c, next) => (c.req.path.startsWith("/api/") ? c.notFound() : next()))
+  .use(
+    "*",
+    serveStatic({
+      root: webRoot,
+    }),
+  )
+  .get(
+    "*",
+    serveStatic({
+      root: webRoot,
+      path: "index.html",
+    }),
+  );
+
 serve(
   {
-    fetch: createApp(core).fetch,
+    fetch: app.fetch,
     port,
     hostname,
   },
