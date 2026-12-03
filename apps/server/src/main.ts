@@ -38,7 +38,7 @@ const webRoot =
 
 const app = new Hono()
   .route("/", createApp(core))
-  .use("*", async (c, next) => (c.req.path.startsWith("/v1/") ? c.notFound() : next()))
+  .use("*", async (c, next) => (c.req.path.startsWith("/api/") ? c.notFound() : next()))
   .use(
     "*",
     serveStatic({

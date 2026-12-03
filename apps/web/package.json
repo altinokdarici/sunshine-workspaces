@@ -4,15 +4,20 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "node build.mjs",
-    "dev": "node build.mjs --watch"
+    "build": "rsbuild build",
+    "dev": "rsbuild dev"
   },
   "devDependencies": {
+    "@rsbuild/core": "^2.3.7",
+    "@rsbuild/plugin-react": "^2.1.1",
     "@types/node": "catalog:",
-    "esbuild": "^0.28.2",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
     "typescript": "catalog:"
   },
   "dependencies": {
-    "@workspaces/contract": "workspace:*"
+    "@workspaces/contract": "workspace:*",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
   }
 }

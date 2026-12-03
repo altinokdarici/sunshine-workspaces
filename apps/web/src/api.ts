@@ -23,7 +23,7 @@ export const errorText = (e: unknown) =>
 const request = async <T>(method: string, path: string, body?: unknown): Promise<T> => {
   let res: Response;
   try {
-    res = await fetch(`/v1${path}`, {
+    res = await fetch(`/api/v1${path}`, {
       method,
       headers: body
         ? {

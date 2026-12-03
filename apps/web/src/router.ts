@@ -1,4 +1,4 @@
-import { h } from "./h.js";
+import { type MouseEvent, useSyncExternalStore } from "react";
 
 export type Route =
   | {
@@ -31,9 +31,6 @@ export const matchRoute = (pathname: string): Route => {
 };
 
 const listeners = new Set<() => void>();
-
-export const onNavigate = (fn: () => void) => listeners.add(fn);
-
 const notify = () => {
   for (const fn of listeners) {
     fn();
@@ -41,16 +38,25 @@ const notify = () => {
 };
 addEventListener("popstate", notify);
 
-export const navigate = (url: string, replace = false) => {
-  if (replace) {
-    history.replaceState(null, "", url);
-  } else {
-    history.pushState(null, "", url);
-  }
+const subscribe = (fn: () => void) => {
+  listeners.add(fn);
+  return () => {
+    listeners.delete(fn);
+  };
+};
+
+/** Current `pathname + search`; re-renders on navigation. */
+export const useLocation = () => {
+  const url = useSyncExternalStore(subscribe, () => location.pathname + location.search);
+  return new URL(url, location.origin);
+};
+
+export const navigate = (url: string) => {
+  history.pushState(null, "", url);
   notify();
 };
 
-/** Updates query params in place without re-rendering. */
+/** Updates query params without adding a history entry. */
 export const setParams = (params: Record<string, string | undefined>) => {
   const url = new URL(location.href);
   for (const [k, v] of Object.entries(params)) {
@@ -61,25 +67,18 @@ export const setParams = (params: Record<string, string | undefined>) => {
     }
   }
   history.replaceState(null, "", url);
+  notify();
 };
 
-export const currentNs = () => new URLSearchParams(location.search).get("ns") || "default";
+export const nsOf = (url: URL) => url.searchParams.get("ns") || "default";
 
-export const href = (path: string, ns = currentNs()) =>
+export const href = (path: string, ns: string) =>
   ns === "default" ? path : `${path}?ns=${encodeURIComponent(ns)}`;
 
-export const link = (path: string, ...children: (Node | string)[]) =>
-  h(
-    "a",
-    {
-      href: path,
-      onclick: (e: MouseEvent) => {
-        if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) {
-          return;
-        }
-        e.preventDefault();
-        navigate(path);
-      },
-    },
-    ...children,
-  );
+export const onLinkClick = (to: string) => (e: MouseEvent) => {
+  if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) {
+    return;
+  }
+  e.preventDefault();
+  navigate(to);
+};
