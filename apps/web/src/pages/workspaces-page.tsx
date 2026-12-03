@@ -1,18 +1,14 @@
 import type { WorkspaceState, WorkspaceSummary } from "@workspaces/contract";
-import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
-import { api, errorText, isApiError } from "./api.js";
-import { parseLabels, pollDelay, relativeTime } from "./format.js";
-import { href, navigate, setParams } from "./router.js";
-import {
-  Banner,
-  EmptyState,
-  Field,
-  Icon,
-  LabelChips,
-  Link,
-  SkeletonRows,
-  StatusDot,
-} from "./ui.js";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { api, errorText, isApiError } from "../api-client.js";
+import { Banner } from "../components/banner.js";
+import { CreateWorkspaceForm } from "../components/create-workspace-form.js";
+import { EmptyState } from "../components/empty-state.js";
+import { Icon } from "../components/icon.js";
+import { SkeletonRows } from "../components/skeleton-rows.js";
+import { WorkspaceRow } from "../components/workspace-row.js";
+import { pollDelay } from "../lib/format.js";
+import { setParams } from "../lib/router.js";
 
 const states: WorkspaceState[] = [
   "creating",
@@ -36,102 +32,7 @@ type ListState = {
   refreshError?: string | undefined;
 };
 
-const Row = ({ ns, w }: { ns: string; w: WorkspaceSummary }) => (
-  <Link to={href(`/w/${encodeURIComponent(w.key)}`, ns)}>
-    <span className="row">
-      <StatusDot state={w.state} />
-      <span className="row-main">
-        <span className="mono key">{w.key}</span>
-        <LabelChips labels={w.labels} />
-      </span>
-      <span className="row-meta muted">
-        <span title={w.lastActiveAt}>active {relativeTime(w.lastActiveAt)}</span>
-        <span title={w.expiresAt}>expires {relativeTime(w.expiresAt)}</span>
-      </span>
-    </span>
-  </Link>
-);
-
-const CreateForm = ({ ns, onClose }: { ns: string; onClose: () => void }) => {
-  const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
-  const onSubmit = async (e: FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
-    const data = new FormData(e.currentTarget);
-    const get = (name: string) => String(data.get(name) ?? "").trim();
-    const labels = parseLabels(get("labels"));
-    if (typeof labels === "string") {
-      setError(labels);
-      return;
-    }
-    setError("");
-    setBusy(true);
-    try {
-      const created = await api.createWorkspace(ns, get("key"), {
-        ...(get("image")
-          ? {
-              image: get("image"),
-            }
-          : {}),
-        ...(get("ttl")
-          ? {
-              ttl: get("ttl"),
-            }
-          : {}),
-        ...(Object.keys(labels).length
-          ? {
-              labels,
-            }
-          : {}),
-      });
-      navigate(href(`/w/${encodeURIComponent(created.key)}`, ns));
-    } catch (err) {
-      setError(errorText(err));
-      setBusy(false);
-    }
-  };
-  return (
-    <form className="card form" onSubmit={onSubmit}>
-      <div className="form-grid">
-        <Field label="Key">
-          <input
-            name="key"
-            required
-            placeholder="pr-123"
-            autoComplete="off"
-            pattern="[A-Za-z0-9._:\-]{1,256}"
-            // biome-ignore lint/a11y/noAutofocus: form opens on explicit user action
-            autoFocus
-          />
-        </Field>
-        <Field label="Image" hint="Blank uses the server default">
-          <input name="image" placeholder="default" />
-        </Field>
-        <Field label="TTL" hint="ISO 8601, e.g. P14D or PT12H">
-          <input name="ttl" placeholder="P14D" />
-        </Field>
-        <Field label="Labels" hint="name=value, comma separated">
-          <input name="labels" placeholder="repo=web, pr=123" />
-        </Field>
-      </div>
-      {error ? (
-        <div className="form-error" role="alert">
-          {error}
-        </div>
-      ) : null}
-      <div className="form-actions">
-        <button type="button" className="btn ghost" onClick={onClose}>
-          Cancel
-        </button>
-        <button type="submit" className="btn primary" disabled={busy}>
-          Create
-        </button>
-      </div>
-    </form>
-  );
-};
-
-export const ListPage = ({ ns, url }: { ns: string; url: URL }) => {
+export const WorkspacesPage = ({ ns, url }: { ns: string; url: URL }) => {
   const q = url.searchParams.get("q") ?? "";
   const state = url.searchParams.get("state") ?? "";
   const [search, setSearch] = useState(q);
@@ -293,7 +194,7 @@ export const ListPage = ({ ns, url }: { ns: string; url: URL }) => {
       ) : (
         <div className="card rows">
           {list.items.map((w) => (
-            <Row key={w.key} ns={ns} w={w} />
+            <WorkspaceRow key={w.key} ns={ns} w={w} />
           ))}
         </div>
       )}
@@ -358,7 +259,7 @@ export const ListPage = ({ ns, url }: { ns: string; url: URL }) => {
           <Icon name="refresh" size={14} />
         </button>
       </div>
-      {creating ? <CreateForm ns={ns} onClose={() => setCreating(false)} /> : null}
+      {creating ? <CreateWorkspaceForm ns={ns} onClose={() => setCreating(false)} /> : null}
       {body}
     </>
   );

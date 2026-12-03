@@ -6,7 +6,7 @@ import type {
   Workspace,
   WorkspaceList,
 } from "@workspaces/contract";
-import { type ListFilter, listQuery } from "./format.js";
+import { type ListFilter, listQuery } from "./lib/format.js";
 
 export type ApiError = {
   status: number;

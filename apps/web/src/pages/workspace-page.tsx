@@ -1,9 +1,17 @@
 import type { Workspace } from "@workspaces/contract";
-import { type FormEvent, type ReactNode, useEffect, useState } from "react";
-import { api, errorText, isApiError } from "./api.js";
-import { formatLabels, parseLabels, relativeTime } from "./format.js";
-import { href, navigate } from "./router.js";
-import { Badge, Banner, EmptyState, Field, Icon, LabelChips, Link, SkeletonRows } from "./ui.js";
+import { useEffect, useState } from "react";
+import { api, errorText, isApiError } from "../api-client.js";
+import { Badge } from "../components/badge.js";
+import { Banner } from "../components/banner.js";
+import { EditWorkspaceForm } from "../components/edit-workspace-form.js";
+import { EmptyState } from "../components/empty-state.js";
+import { FieldRow } from "../components/field-row.js";
+import { Icon } from "../components/icon.js";
+import { LabelChips } from "../components/label-chips.js";
+import { Link } from "../components/link.js";
+import { RelativeTime } from "../components/relative-time.js";
+import { SkeletonRows } from "../components/skeleton-rows.js";
+import { href, navigate } from "../lib/router.js";
 
 type Load =
   | {
@@ -19,77 +27,7 @@ type Load =
       text: string;
     };
 
-const Time = ({ iso }: { iso: string }) => (
-  <span title={iso}>
-    {relativeTime(iso)}
-    <span className="muted"> · {new Date(iso).toLocaleString()}</span>
-  </span>
-);
-
-const Kv = ({ label, children }: { label: string; children: ReactNode }) => (
-  <div className="kv">
-    <dt>{label}</dt>
-    <dd>{children}</dd>
-  </div>
-);
-
-const EditForm = ({
-  ns,
-  w,
-  onDone,
-}: {
-  ns: string;
-  w: Workspace;
-  onDone: (w?: Workspace) => void;
-}) => {
-  const [error, setError] = useState("");
-  const onSubmit = async (e: FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
-    const data = new FormData(e.currentTarget);
-    const labels = parseLabels(String(data.get("labels") ?? ""));
-    if (typeof labels === "string") {
-      setError(labels);
-      return;
-    }
-    try {
-      onDone(
-        await api.updateWorkspace(ns, w.key, {
-          ttl: String(data.get("ttl") ?? "").trim(),
-          labels,
-        }),
-      );
-    } catch (err) {
-      setError(errorText(err));
-    }
-  };
-  return (
-    <form className="card form" onSubmit={onSubmit}>
-      <div className="form-grid">
-        <Field label="TTL">
-          <input name="ttl" defaultValue={w.ttl} />
-        </Field>
-        <Field label="Labels" hint="name=value, comma separated">
-          <input name="labels" defaultValue={formatLabels(w.labels)} />
-        </Field>
-      </div>
-      {error ? (
-        <div className="form-error" role="alert">
-          {error}
-        </div>
-      ) : null}
-      <div className="form-actions">
-        <button type="button" className="btn ghost" onClick={() => onDone()}>
-          Cancel
-        </button>
-        <button type="submit" className="btn primary">
-          Save
-        </button>
-      </div>
-    </form>
-  );
-};
-
-export const DetailPage = ({ ns, wsKey }: { ns: string; wsKey: string }) => {
+export const WorkspacePage = ({ ns, wsKey }: { ns: string; wsKey: string }) => {
   const [load, setLoad] = useState<Load>({
     kind: "loading",
   });
@@ -194,7 +132,7 @@ export const DetailPage = ({ ns, wsKey }: { ns: string; wsKey: string }) => {
         </button>
       </div>
       {editing ? (
-        <EditForm
+        <EditWorkspaceForm
           ns={ns}
           w={w}
           onDone={(updated) => {
@@ -209,29 +147,29 @@ export const DetailPage = ({ ns, wsKey }: { ns: string; wsKey: string }) => {
         />
       ) : (
         <dl className="card fields">
-          <Kv label="Image">
+          <FieldRow label="Image">
             <span className="mono">{w.image}</span>
-          </Kv>
-          <Kv label="TTL">
+          </FieldRow>
+          <FieldRow label="TTL">
             <span className="mono">{w.ttl}</span>
-          </Kv>
-          <Kv label="Labels">
+          </FieldRow>
+          <FieldRow label="Labels">
             {Object.keys(w.labels).length ? (
               <LabelChips labels={w.labels} />
             ) : (
               <span className="muted">none</span>
             )}
-          </Kv>
-          <Kv label="Created">
-            <Time iso={w.createdAt} />
-          </Kv>
-          <Kv label="Last active">
-            <Time iso={w.lastActiveAt} />
-          </Kv>
-          <Kv label="Expires">
-            <Time iso={w.expiresAt} />
-          </Kv>
-          <Kv label="Pending messages">{w.pendingMessages}</Kv>
+          </FieldRow>
+          <FieldRow label="Created">
+            <RelativeTime iso={w.createdAt} />
+          </FieldRow>
+          <FieldRow label="Last active">
+            <RelativeTime iso={w.lastActiveAt} />
+          </FieldRow>
+          <FieldRow label="Expires">
+            <RelativeTime iso={w.expiresAt} />
+          </FieldRow>
+          <FieldRow label="Pending messages">{w.pendingMessages}</FieldRow>
         </dl>
       )}
     </>

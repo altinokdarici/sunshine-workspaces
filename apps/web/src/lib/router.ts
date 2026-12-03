@@ -1,4 +1,4 @@
-import { type MouseEvent, useSyncExternalStore } from "react";
+import type { MouseEvent } from "react";
 
 export type Route =
   | {
@@ -38,17 +38,11 @@ const notify = () => {
 };
 addEventListener("popstate", notify);
 
-const subscribe = (fn: () => void) => {
+export const subscribe = (fn: () => void) => {
   listeners.add(fn);
   return () => {
     listeners.delete(fn);
   };
-};
-
-/** Current `pathname + search`; re-renders on navigation. */
-export const useLocation = () => {
-  const url = useSyncExternalStore(subscribe, () => location.pathname + location.search);
-  return new URL(url, location.origin);
 };
 
 export const navigate = (url: string) => {
