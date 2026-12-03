@@ -248,20 +248,10 @@ button {
 .brand {
   display: flex;
   align-items: center;
-  gap: 10px;
   color: var(--text);
 }
 
-.brand-mark {
-  filter: drop-shadow(0 1px 3px color-mix(in srgb, var(--accent) 45%, transparent));
-  transition: transform 0.4s var(--ease);
-}
-
-.brand:hover .brand-mark {
-  transform: rotate(45deg);
-}
-
-.brand-name {
+.brand:hover .brand-name {
   font-family: var(--font-heading);
   font-size: 15px;
   font-weight: 650;
@@ -1093,8 +1083,7 @@ a.row:hover {
   .shimmer,
   .pulse,
   .dot-live::after,
-  .topbar,
-  .brand-mark {
+  .topbar {
     animation: none;
     transition: none;
   }
