@@ -5,3 +5,4 @@ catalog:
   "@types/node": ^26.6.11
   "typescript": ^7.0.2
   "zod": ^4.1.0
+  "vitest": ^4.1.12

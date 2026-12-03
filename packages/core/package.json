@@ -18,6 +18,7 @@
   },
   "dependencies": {
     "@workspaces/box": "workspace:*",
-    "@workspaces/contract": "workspace:*"
+    "@workspaces/contract": "workspace:*",
+    "@workspaces/store": "workspace:*"
   }
 }

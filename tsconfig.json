@@ -8,6 +8,12 @@
       "path": "packages/core"
     },
     {
+      "path": "packages/store"
+    },
+    {
+      "path": "packages/store-sqlite"
+    },
+    {
       "path": "packages/box"
     },
     {

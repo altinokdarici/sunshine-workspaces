@@ -19,6 +19,12 @@
     },
     {
       "path": "../../packages/box-docker"
+    },
+    {
+      "path": "../../packages/store"
+    },
+    {
+      "path": "../../packages/store-sqlite"
     }
   ],
   "exclude": [
