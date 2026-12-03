@@ -83,16 +83,21 @@ export const createWorkspaces = ({ store, now, box }: WorkspacesDeps) => ({
     } catch (e) {
       return err("Unavailable", `Box could not be created: ${(e as Error).message}`);
     }
-    await store.workspaces.put(namespace, {
-      ...workspace,
-      boxRef,
-    });
+    if (
+      !(await store.workspaces.create(namespace, {
+        ...workspace,
+        boxRef,
+      }))
+    ) {
+      await box.destroy(boxRef).catch(() => undefined);
+      return err("Conflict", `Workspace '${key}' already exists`);
+    }
     return ok(workspace);
   },
 
   async get(_ctx: Ctx, namespace: string, key: string): Promise<Result<Workspace>> {
     const workspace = await store.workspaces.get(namespace, key);
-    return workspace ? ok(wire(workspace)) : err("NotFound", `Workspace '${key}' not found`);
+    return workspace ? ok(wire(workspace.value)) : err("NotFound", `Workspace '${key}' not found`);
   },
 
   async list(
@@ -134,14 +139,16 @@ export const createWorkspaces = ({ store, now, box }: WorkspacesDeps) => ({
     if (!existing) {
       return err("NotFound", `Workspace '${key}' not found`);
     }
-    const ttl = input.ttl ?? existing.ttl;
+    const ttl = input.ttl ?? existing.value.ttl;
     const workspace: StoredWorkspace = {
-      ...existing,
+      ...existing.value,
       ttl,
       labels: input.labels ?? {},
-      expiresAt: expiresAt(existing.lastActiveAt, ttl),
+      expiresAt: expiresAt(existing.value.lastActiveAt, ttl),
     };
-    await store.workspaces.put(namespace, workspace);
+    if (!(await store.workspaces.update(namespace, workspace, existing.etag))) {
+      return err("Conflict", `Workspace '${key}' was modified concurrently`);
+    }
     return ok(wire(workspace));
   },
 
@@ -160,11 +167,11 @@ export const createWorkspaces = ({ store, now, box }: WorkspacesDeps) => ({
       return err("NotFound", `Workspace '${key}' not found`);
     }
     try {
-      await box.destroy(existing.boxRef);
+      await box.destroy(existing.value.boxRef);
     } catch (e) {
       return err("Unavailable", `Box could not be destroyed: ${(e as Error).message}`);
     }
-    await store.workspaces.delete(namespace, key);
+    await store.workspaces.delete(namespace, key, existing.etag);
     return ok({
       key,
       state: "deleting",

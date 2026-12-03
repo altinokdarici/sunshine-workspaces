@@ -22,16 +22,15 @@ export const createNamespaces = ({ store, now }: NamespacesDeps) => {
 
   return {
     async create(_ctx: Ctx, name: string, input: CreateNamespace): Promise<Result<Namespace>> {
-      if (await store.namespaces.get(name)) {
-        return err("Conflict", `Namespace '${name}' already exists`);
-      }
       const namespace: Namespace = {
         name,
         labels: input.labels ?? {},
         workspaceCount: 0,
         createdAt: now().toISOString(),
       };
-      await store.namespaces.put(namespace);
+      if (!(await store.namespaces.create(namespace))) {
+        return err("Conflict", `Namespace '${name}' already exists`);
+      }
       return ok(namespace);
     },
 
@@ -41,17 +40,19 @@ export const createNamespaces = ({ store, now }: NamespacesDeps) => {
         return err("NotFound", `Namespace '${name}' not found`);
       }
       const namespace: Namespace = {
-        ...existing,
+        ...existing.value,
         labels: input.labels ?? {},
       };
-      await store.namespaces.put(namespace);
+      if (!(await store.namespaces.update(namespace, existing.etag))) {
+        return err("Conflict", `Namespace '${name}' was modified concurrently`);
+      }
       return ok(await withCount(namespace));
     },
 
     async get(_ctx: Ctx, name: string): Promise<Result<Namespace>> {
       const namespace = await store.namespaces.get(name);
       return namespace
-        ? ok(await withCount(namespace))
+        ? ok(await withCount(namespace.value))
         : err("NotFound", `Namespace '${name}' not found`);
     },
 
@@ -75,13 +76,16 @@ export const createNamespaces = ({ store, now }: NamespacesDeps) => {
     },
 
     async delete(_ctx: Ctx, name: string): Promise<Result<void>> {
-      if (!(await store.namespaces.get(name))) {
+      const existing = await store.namespaces.get(name);
+      if (!existing) {
         return err("NotFound", `Namespace '${name}' not found`);
       }
       if ((await store.workspaces.count(name)) > 0) {
         return err("Conflict", `Namespace '${name}' still has workspaces`);
       }
-      await store.namespaces.delete(name);
+      if (!(await store.namespaces.delete(name, existing.etag))) {
+        return err("Conflict", `Namespace '${name}' was modified concurrently`);
+      }
       return ok(undefined);
     },
   };

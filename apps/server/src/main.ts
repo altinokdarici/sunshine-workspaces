@@ -1,9 +1,13 @@
+import { mkdirSync } from "node:fs";
+import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { serve } from "@hono/node-server";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { type BoxRuntime, createFakeRuntime } from "@workspaces/box";
 import { createDockerRuntime } from "@workspaces/box-docker";
-import { createCore } from "@workspaces/core";
+import { createCore, createStore } from "@workspaces/core";
+import { type Backend, createMemoryStore } from "@workspaces/store";
+import { createSqliteStore } from "@workspaces/store-sqlite";
 import { Hono } from "hono";
 import { createApp } from "./app.js";
 
@@ -21,8 +25,28 @@ const box: BoxRuntime = {
     }),
 };
 
+const openBackend = (): Backend => {
+  const kind = process.env.WORKSPACES_STORE ?? "sqlite";
+  if (kind === "memory") {
+    return createMemoryStore();
+  }
+  if (kind !== "sqlite") {
+    throw new Error(`Unknown WORKSPACES_STORE '${kind}'`);
+  }
+  const path = process.env.WORKSPACES_DB_PATH ?? "./data/workspaces.db";
+  if (path !== ":memory:") {
+    mkdirSync(dirname(path), {
+      recursive: true,
+    });
+  }
+  return createSqliteStore({
+    path,
+  });
+};
+
 const core = createCore({
   box,
+  store: createStore(openBackend()),
 });
 await core.namespaces.create(
   {

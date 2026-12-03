@@ -29,8 +29,12 @@ How the Workspaces Service is built inside. For the components around it, see
   - **Box Manager**: creates, rehydrates, hibernates and deletes boxes. One
     built-in backend for now, behind an interface.
   - **Agent channel**: talks to the Agent Host inside the box.
-- **Store interface**: records, inbox and leases. SQLite locally; Cosmos DB
-  or Postgres when hosted.
+- **Store interface**: records, inbox and leases. Core maps records onto a
+  small key-value `Backend` (`@workspaces/store`): `get`, atomic
+  single-partition `batch` of puts/deletes with etag preconditions
+  (`StoreConflict` on failure), and ordered prefix `list`. SQLite locally
+  (`@workspaces/store-sqlite`); Cosmos DB or Postgres when hosted. Every
+  backend must pass the shared contract suite.
 - **Telemetry**: OpenTelemetry traces, metrics and logs.
 
 ## Call context

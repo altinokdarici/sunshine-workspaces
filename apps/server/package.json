@@ -17,6 +17,8 @@
     "@workspaces/box-docker": "workspace:*",
     "@workspaces/contract": "workspace:*",
     "@workspaces/core": "workspace:*",
-    "hono": "^4.13.23"
+    "hono": "^4.13.23",
+    "@workspaces/store": "workspace:*",
+    "@workspaces/store-sqlite": "workspace:*"
   }
 }

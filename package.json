@@ -17,6 +17,6 @@
     "@biomejs/biome": "^2.6.9",
     "@types/node": "catalog:",
     "typescript": "catalog:",
-    "vitest": "^4.1.12"
+    "vitest": "catalog:"
   }
 }
