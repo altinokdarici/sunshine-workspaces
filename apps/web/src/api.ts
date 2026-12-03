@@ -1,0 +1,74 @@
+import type {
+  CreateWorkspace,
+  NamespaceList,
+  Problem,
+  UpdateWorkspace,
+  Workspace,
+  WorkspaceList,
+} from "@workspaces/contract";
+import { type ListFilter, listQuery } from "./format.js";
+
+export type ApiError = {
+  status: number;
+  title: string;
+  detail?: string;
+};
+
+export const isApiError = (e: unknown): e is ApiError =>
+  typeof e === "object" && e !== null && "status" in e && "title" in e;
+
+export const errorText = (e: unknown) =>
+  isApiError(e) ? (e.detail ? `${e.title}: ${e.detail}` : e.title) : String(e);
+
+const request = async <T>(method: string, path: string, body?: unknown): Promise<T> => {
+  let res: Response;
+  try {
+    res = await fetch(`/v1${path}`, {
+      method,
+      headers: body
+        ? {
+            "content-type": "application/json",
+          }
+        : {},
+      ...(body
+        ? {
+            body: JSON.stringify(body),
+          }
+        : {}),
+    });
+  } catch (e) {
+    throw {
+      status: 0,
+      title: "Network error",
+      detail: String(e),
+    } satisfies ApiError;
+  }
+  if (!res.ok) {
+    const problem = (await res.json().catch(() => null)) as Partial<Problem> | null;
+    throw {
+      status: res.status,
+      title: problem?.title ?? res.statusText,
+      ...(problem?.detail
+        ? {
+            detail: problem.detail,
+          }
+        : {}),
+    } satisfies ApiError;
+  }
+  return (res.status === 204 ? undefined : await res.json()) as T;
+};
+
+const ws = (ns: string, key?: string) =>
+  `/namespaces/${encodeURIComponent(ns)}/workspaces${key === undefined ? "" : `/${encodeURIComponent(key)}`}`;
+
+export const api = {
+  listNamespaces: () => request<NamespaceList>("GET", "/namespaces?limit=1000"),
+  listWorkspaces: (ns: string, filter: ListFilter) =>
+    request<WorkspaceList>("GET", `${ws(ns)}${listQuery(filter)}`),
+  getWorkspace: (ns: string, key: string) => request<Workspace>("GET", ws(ns, key)),
+  createWorkspace: (ns: string, key: string, body: CreateWorkspace) =>
+    request<Workspace>("POST", ws(ns, key), body),
+  updateWorkspace: (ns: string, key: string, body: UpdateWorkspace) =>
+    request<Workspace>("PUT", ws(ns, key), body),
+  deleteWorkspace: (ns: string, key: string) => request<unknown>("DELETE", ws(ns, key)),
+};

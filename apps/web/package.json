@@ -4,10 +4,12 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "tsc -b"
+    "build": "node build.mjs",
+    "dev": "node build.mjs --watch"
   },
   "devDependencies": {
     "@types/node": "catalog:",
+    "esbuild": "^0.28.2",
     "typescript": "catalog:"
   },
   "dependencies": {
