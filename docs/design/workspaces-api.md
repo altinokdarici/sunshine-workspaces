@@ -29,7 +29,7 @@ High-level shape of the public Workspaces API. See
 
 ## Endpoints
 
-All paths are under `/v1`. Bodies are JSON; schemas use TypeScript notation.
+All paths are under `/api/v1`. Bodies are JSON; schemas use TypeScript notation.
 Timestamps are ISO 8601 strings. Errors use the shape in [Errors](#errors).
 
 ### Namespaces
@@ -97,7 +97,7 @@ Fails with `409` while the namespace still has workspaces.
 
 ### Workspaces
 
-Paths below are under `/v1/namespaces/{ns}`.
+Paths below are under `/api/v1/namespaces/{ns}`.
 
 #### `POST /workspaces/{key}`
 

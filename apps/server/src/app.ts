@@ -4,4 +4,7 @@ import { namespaceRoutes } from "./namespaces.js";
 import { workspaceRoutes } from "./workspaces.js";
 
 export const createApp = (core: Core) =>
-  new Hono().basePath("/v1").route("/", namespaceRoutes(core)).route("/", workspaceRoutes(core));
+  new Hono()
+    .basePath("/api/v1")
+    .route("/", namespaceRoutes(core))
+    .route("/", workspaceRoutes(core));
