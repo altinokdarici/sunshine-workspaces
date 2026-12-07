@@ -4,7 +4,7 @@
 
 Workspaces runs AI coding agents in isolated, long-lived sandboxes ("boxes").
 A source system (GitHub, ADO, an MCP client, …) creates a **workspace** under a
-**namespace**, sends it **messages** (prompts plus event payloads), and reads
+**namespace** (declared in the server's config file with its box settings), sends it **messages** (prompts plus event payloads), and reads
 the agent's output back. The Workspaces Service owns workspace state and box
 lifecycle (create, hibernate, resume, expire). The Agent Host runs inside each
 box and drives the agent. A web UI shows workspaces and their activity.
@@ -15,8 +15,8 @@ box and drives the agent. A web UI shows workspaces and their activity.
 - `apps/web` — web UI.
 - `packages/core` — all service logic. Transport-agnostic.
 - `packages/contract` — wire schemas shared by server, web and clients.
-- `packages/box` — `BoxRuntime` interface (create/exec/destroy) and an in-memory fake used by core. No I/O.
-- `packages/box-docker` — `BoxRuntime` on the local Docker Engine; the server's default.
+- `packages/box` — `BoxRuntime` interface (create/exec/destroy), `BoxSettings`, and the in-memory `fake` box type used by core. No I/O.
+- `packages/box-docker` — `docker` box type: `BoxRuntime` on the local Docker Engine plus its settings schema. New box types are new packages.
 - `packages/store` — key-value `Backend` interface (get/batch/list with etags), an in-memory backend and a shared contract test suite. No I/O.
 - `packages/store-sqlite` — `Backend` on SQLite (`node:sqlite`); the server's default.
 - `packages/agent-host` — runs inside each box.
@@ -51,7 +51,7 @@ keep communicating while work runs.
 - TypeScript, ESM, Node 24.
 - Factory functions and plain objects. No classes.
 - Core functions take `ctx` and return a `Result` with typed errors. Transports map errors to HTTP (problem+json).
-- Only `apps/server/src/main.ts` reads config and wires dependencies.
+- Only `apps/server/src/main.ts` reads config (env and `workspaces.config.json`) and wires dependencies.
 
 ## Dependencies
 

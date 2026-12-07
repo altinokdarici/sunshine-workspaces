@@ -20,4 +20,14 @@ export type BoxRuntime = {
   destroy(ref: BoxRef): Promise<void>;
 };
 
-export { createFakeRuntime } from "./fake.js";
+/**
+ * Settings for one kind of box, as written in config. Each box package exports
+ * a zod schema for its own settings with a literal `type` and an `image`.
+ */
+export type BoxSettings = {
+  type: string;
+  image: string;
+  [setting: string]: unknown;
+};
+
+export { createFakeRuntime, FakeBoxSettings } from "./fake.js";

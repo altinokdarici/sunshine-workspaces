@@ -7,7 +7,7 @@ The server serves the built assets (`dist/public`) at `/`; client routes (`/`, `
 - `pnpm --filter @workspaces/web build` — bundle into `dist/public`.
 - `pnpm --filter @workspaces/web dev` — Rsbuild dev server; proxies `/api` to `WORKSPACES_API` (default `http://127.0.0.1:8080`). Run the server alongside (`WORKSPACES_BOX=fake pnpm --filter @workspaces/server start`).
 
-Pages: workspace list (search, state filter, create, polling) and workspace detail (edit ttl/labels, delete). Namespace via `?ns=`.
+Pages: workspace list (search, state filter, create, polling) and workspace detail (edit ttl/labels, delete). Namespace via `?ns=`, picked from the namespaces declared in server config (read-only; no namespace create/edit UI).
 
 ## Structure
 

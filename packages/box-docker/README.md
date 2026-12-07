@@ -2,6 +2,8 @@
 
 A `BoxRuntime` backed by the local Docker Engine. `createDockerRuntime({ socketPath })` talks to the Engine API over the unix socket with `node:http`. A box is a `sleep infinity` container labelled `workspaces.managed=true`, `workspaces.namespace` and `workspaces.key`; the image is pulled if missing.
 
+Exports `DockerBoxSettings`, the zod schema for `{ "type": "docker", "image": string, "socketPath"?: string }` used in namespace config.
+
 Integration tests run only with `WORKSPACES_DOCKER_TESTS=1`.
 
 ## Boundaries

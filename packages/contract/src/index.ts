@@ -5,23 +5,19 @@ export type Labels = z.infer<typeof Labels>;
 
 export const NamespaceName = z.string().regex(/^[a-z0-9][a-z0-9-]{0,62}$/);
 
+/** A namespace declared in the server config. Read-only over the API. */
 export const Namespace = z.object({
   name: z.string(),
   labels: Labels,
   workspaceCount: z.number().int(),
-  createdAt: z.string(),
+  /** ISO 8601 duration applied to workspaces created without a `ttl`. */
+  defaultTtl: z.string(),
+  /** Non-secret summary of the box settings. */
+  box: z.object({
+    type: z.string(),
+  }),
 });
 export type Namespace = z.infer<typeof Namespace>;
-
-export const CreateNamespace = z.object({
-  labels: Labels.optional(),
-});
-export type CreateNamespace = z.infer<typeof CreateNamespace>;
-
-export const UpdateNamespace = z.object({
-  labels: Labels.optional(),
-});
-export type UpdateNamespace = z.infer<typeof UpdateNamespace>;
 
 export const ListQuery = z.object({
   cursor: z.string().optional(),
@@ -72,7 +68,6 @@ export const Workspace = z.object({
 export type Workspace = z.infer<typeof Workspace>;
 
 export const CreateWorkspace = z.object({
-  image: z.string().min(1).optional(),
   ttl: Duration.optional(),
   labels: Labels.optional(),
 });

@@ -34,47 +34,28 @@ Timestamps are ISO 8601 strings. Errors use the shape in [Errors](#errors).
 
 ### Namespaces
 
-Locally (auth off) a `default` namespace exists on first start, so nothing
-needs onboarding. Who may call which namespace is decided by the auth layer,
-not by these endpoints.
-
-#### `POST /namespaces/{ns}`
-
-Create a namespace. Fails with `409` if it already exists.
-
-```ts
-// Request
-{
-  labels?: Record<string, string>;
-}
-
-// Response: 201, or 409 (exists)
-{
-  name: string;
-  labels: Record<string, string>;
-  workspaceCount: number;
-  createdAt: string;
-}
-```
-
-#### `PUT /namespaces/{ns}`
-
-```ts
-// Request
-{ labels?: Record<string, string> }   // replaces all labels
-
-// Response: 200 (same shape as POST), or 404
-```
+Namespaces are declared in the server config file, not created over the API
+(see `apps/server/README.md`). Each declares its box settings inline (box type
+plus that type's settings, e.g. a Docker image), a `defaultTtl` and labels. With
+no config file the server runs a single `default` namespace. The API only reads
+them. Who may call which namespace is decided by the auth layer (planned).
 
 #### `GET /namespaces/{ns}`
 
 ```ts
-// Response: 200 (same shape as POST), or 404
+// Response: 200, or 404 (not declared)
+{
+  name: string;
+  labels: Record<string, string>;
+  defaultTtl: string;        // ISO 8601 duration
+  box: { type: string };     // non-secret summary of the box settings
+  workspaceCount: number;
+}
 ```
 
 #### `GET /namespaces`
 
-Namespaces the caller can access.
+Declared namespaces, sorted by name.
 
 ```ts
 // Query
@@ -82,18 +63,14 @@ Namespaces the caller can access.
 
 // Response: 200
 {
-  items: { name: string; labels: Record<string, string>; workspaceCount: number; createdAt: string }[];
+  items: Namespace[];        // same shape as GET /namespaces/{ns}
   nextCursor?: string;
 }
 ```
 
-#### `DELETE /namespaces/{ns}`
-
-Fails with `409` while the namespace still has workspaces.
-
-```ts
-// Response: 204, or 404, or 409 (not empty)
-```
+If a namespace is removed from config, its workspaces stay in the store:
+`GET`, `PUT` and `DELETE` by key still work (delete uses the box settings saved
+on the workspace), but listing and creating in it return `404`.
 
 ### Workspaces
 
@@ -101,13 +78,13 @@ Paths below are under `/api/v1/namespaces/{ns}`.
 
 #### `POST /workspaces/{key}`
 
-Create a workspace. Fails with `409` if the key already exists.
+Create a workspace. Fails with `404` if the namespace isn't declared and `409`
+if the key already exists. The box comes from the namespace's config.
 
 ```ts
 // Request
 {
-  image?: string;            // box image name, defaults to "default"; immutable
-  ttl?: string;              // ISO 8601 duration, e.g. "P14D"
+  ttl?: string;              // ISO 8601 duration, e.g. "P14D"; defaults to the namespace's defaultTtl
   labels?: Record<string, string>;   // caller-defined, opaque, filterable
 }
 
@@ -115,7 +92,7 @@ Create a workspace. Fails with `409` if the key already exists.
 {
   key: string;
   state: "creating" | "ready" | "running" | "hibernated" | "deleting" | "failed";
-  image: string;
+  image: string;             // from the namespace's box settings at creation
   ttl: string;
   labels: Record<string, string>;
   pendingMessages: number;   // accepted but not yet delivered to the agent
@@ -127,8 +104,8 @@ Create a workspace. Fails with `409` if the key already exists.
 
 #### `PUT /workspaces/{key}`
 
-Update a workspace's mutable fields. `image` can't change; to switch images,
-delete and recreate.
+Update a workspace's mutable fields. The box can't change; to pick up new
+namespace box settings, delete and recreate.
 
 ```ts
 // Request
@@ -187,13 +164,20 @@ delete and recreate.
 
 #### `DELETE /workspaces/{key}`
 
-Deletes the workspace, its inbox and box. Asynchronous; repeating it returns
-`202` until the workspace is gone, then `404`.
+Destroys the box and deletes the workspace. Today this is synchronous: the
+response comes once the box is gone, and a repeat returns `404`. If the box
+can't be destroyed the workspace is kept and the call returns `503`.
 
 ```ts
-// Response: 202
-{ key: string; state: "deleting" }
+// Response: 204, or 404, or 503 (box runtime unavailable)
 ```
+
+Planned: asynchronous delete that returns `202` and keeps the workspace
+visible as `deleting` until its box and inbox are gone.
+
+### Messages (planned)
+
+Not implemented yet; the shape below is the plan.
 
 #### `POST /workspaces/{key}/messages`
 
@@ -244,6 +228,8 @@ Append a message to the inbox and wake the box if needed. A repeated
 }
 ```
 
+### Usage (planned)
+
 #### `GET /workspaces/{key}/usage`
 
 Usage for one workspace. Query and response shape TBD.
@@ -260,8 +246,9 @@ JSON problem details (`application/problem+json`):
 { type: string; title: string; status: number; detail?: string }
 ```
 
-Common codes: `400`
-invalid input, `401/403` auth, `404` unknown namespace or key, `409` conflict (already exists, deleting, namespace not empty), `429` rate or capacity limit with `Retry-After`.
+Common codes: `400` invalid input, `404` unknown namespace or key, `409`
+conflict (already exists, concurrent update), `503` box runtime unavailable.
+Planned: `401/403` auth, and `429` rate or capacity limit with `Retry-After`.
 
 ## Open questions
 
