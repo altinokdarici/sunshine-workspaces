@@ -1,4 +1,10 @@
-import { MessageResult, NextMessageQuery, SendMessage } from "@workspaces/contract";
+import {
+  MessageResult,
+  NextMessageQuery,
+  SendMessage,
+  SessionEvents,
+  SessionQuery,
+} from "@workspaces/contract";
 import type { Core } from "@workspaces/core";
 import { Hono } from "hono";
 import { coreError, ctxOf, problem } from "./http.js";
@@ -23,6 +29,20 @@ export const messageRoutes = (core: Core) => {
 
   app.get("/namespaces/:ns/workspaces/:key/messages", async (c) => {
     const result = await core.messages.list(ctxOf(c), c.req.param("ns"), c.req.param("key"));
+    return result.ok ? c.json(result.value) : coreError(c, result.error);
+  });
+
+  app.get("/namespaces/:ns/workspaces/:key/session", async (c) => {
+    const query = SessionQuery.safeParse(c.req.query());
+    if (!query.success) {
+      return problem(c, 400, "Invalid", query.error.message);
+    }
+    const result = await core.messages.session(
+      ctxOf(c),
+      c.req.param("ns"),
+      c.req.param("key"),
+      query.data.offset,
+    );
     return result.ok ? c.json(result.value) : coreError(c, result.error);
   });
 
@@ -61,6 +81,20 @@ export const internalRoutes = (core: Core) => {
       return coreError(c, result.error);
     }
     return result.value ? c.json(result.value) : c.body(null, 204);
+  });
+
+  app.post(`${base}/events`, async (c) => {
+    const body = SessionEvents.safeParse(await c.req.json().catch(() => ({})));
+    if (!body.success) {
+      return problem(c, 400, "Invalid", body.error.message);
+    }
+    const result = await core.messages.appendEvents(
+      ctxOf(c),
+      c.req.param("ns"),
+      c.req.param("key"),
+      body.data.lines,
+    );
+    return result.ok ? c.json(result.value) : coreError(c, result.error);
   });
 
   app.post(`${base}/messages/:id/result`, async (c) => {

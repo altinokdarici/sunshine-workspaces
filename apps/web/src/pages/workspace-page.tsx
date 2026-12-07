@@ -1,18 +1,25 @@
-import type { Workspace } from "@workspaces/contract";
+import type { MessageStatus, Workspace } from "@workspaces/contract";
 import { useEffect, useState } from "react";
 import { api, errorText, isApiError } from "../api-client.js";
 import { Badge } from "../components/badge.js";
 import { Banner } from "../components/banner.js";
+import { Conversation } from "../components/conversation.js";
 import { EditWorkspaceForm } from "../components/edit-workspace-form.js";
 import { EmptyState } from "../components/empty-state.js";
 import { InfoCell } from "../components/info-cell.js";
 import { LabelChips } from "../components/label-chips.js";
 import { Link } from "../components/link.js";
-import { MessagesPanel } from "../components/messages-panel.js";
 import { SkeletonRows } from "../components/skeleton-rows.js";
 import { Stat } from "../components/stat.js";
 import { shortRelative } from "../lib/format.js";
 import { href, navigate } from "../lib/router.js";
+
+const messageTone: Record<MessageStatus, string> = {
+  queued: "queued",
+  running: "running",
+  done: "ok",
+  failed: "fail",
+};
 
 type Load =
   | {
@@ -34,6 +41,7 @@ export const WorkspacePage = ({ ns, wsKey }: { ns: string; wsKey: string }) => {
   });
   const [editing, setEditing] = useState(false);
   const [notice, setNotice] = useState("");
+  const [status, setStatus] = useState<MessageStatus>();
 
   useEffect(() => {
     let live = true;
@@ -116,6 +124,15 @@ export const WorkspacePage = ({ ns, wsKey }: { ns: string; wsKey: string }) => {
         <div className="title-row">
           <h1>{w.key}</h1>
           <Badge state={w.state} />
+          {status ? (
+            <span className={`pill tone-${messageTone[status]}`}>
+              <span
+                className={`dot tone-${messageTone[status]}${status === "running" ? " dot-live" : ""}`}
+                aria-hidden="true"
+              />
+              {status}
+            </span>
+          ) : null}
           <div className="spacer" />
           {editing ? null : (
             <button type="button" className="btn" onClick={() => setEditing(true)}>
@@ -131,17 +148,6 @@ export const WorkspacePage = ({ ns, wsKey }: { ns: string; wsKey: string }) => {
           <span className="sep">·</span>
           Created {shortRelative(w.createdAt)}
         </p>
-        <div className="stats">
-          <Stat label="Created" value={shortRelative(w.createdAt)} sub={when(w.createdAt)} />
-          <Stat
-            label="Last active"
-            value={shortRelative(w.lastActiveAt)}
-            sub={when(w.lastActiveAt)}
-          />
-          <Stat label="Expires" value={shortRelative(w.expiresAt)} sub={when(w.expiresAt)} />
-          <Stat label="TTL" value={w.ttl} sub="idle time before expiry" />
-          <Stat label="Pending" value={w.pendingMessages} sub="messages" />
-        </div>
       </div>
       {notice ? <Banner>{notice}</Banner> : null}
       {w.error ? (
@@ -165,20 +171,34 @@ export const WorkspacePage = ({ ns, wsKey }: { ns: string; wsKey: string }) => {
           }}
         />
       ) : (
-        <div className="info-grid">
-          <InfoCell label="Image">
-            <span className="mono">{w.image}</span>
-          </InfoCell>
-          <InfoCell label="Labels">
-            {Object.keys(w.labels).length ? (
-              <LabelChips labels={w.labels} />
-            ) : (
-              <span className="faint">none</span>
-            )}
-          </InfoCell>
-        </div>
+        <details className="ws-details">
+          <summary>Details</summary>
+          <div className="stats">
+            <Stat label="Created" value={shortRelative(w.createdAt)} sub={when(w.createdAt)} />
+            <Stat
+              label="Last active"
+              value={shortRelative(w.lastActiveAt)}
+              sub={when(w.lastActiveAt)}
+            />
+            <Stat label="Expires" value={shortRelative(w.expiresAt)} sub={when(w.expiresAt)} />
+            <Stat label="TTL" value={w.ttl} sub="idle time before expiry" />
+            <Stat label="Pending" value={w.pendingMessages} sub="messages" />
+          </div>
+          <div className="info-grid">
+            <InfoCell label="Image">
+              <span className="mono">{w.image}</span>
+            </InfoCell>
+            <InfoCell label="Labels">
+              {Object.keys(w.labels).length ? (
+                <LabelChips labels={w.labels} />
+              ) : (
+                <span className="faint">none</span>
+              )}
+            </InfoCell>
+          </div>
+        </details>
       )}
-      <MessagesPanel ns={ns} wsKey={w.key} />
+      <Conversation ns={ns} wsKey={w.key} onStatus={setStatus} />
     </>
   );
 };

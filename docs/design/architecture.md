@@ -104,6 +104,11 @@ boxes through `BoxRuntime`.
   `/work` (the first turn uses `--session-id <uuid from the workspace>`, later
   turns `--resume=<id>`), and posts stdout (or the stderr tail on failure) to
   `…/messages/{id}/result`. It retries network errors with backoff.
+- During and after each turn the host ships new complete lines of
+  `$COPILOT_HOME/session-state/<sessionId>/events.jsonl` to `POST …/events` by
+  byte offset (kept in a local file). The service redacts them and appends
+  them to the workspace's session log after the turn marker it wrote on
+  claim. The web UI renders that log as the transcript.
 - The service allows one running message per workspace and returns it again
   from `next`, so a restarted host resumes it.
 - Copilot auth is temporary: the server passes its `COPILOT_GITHUB_TOKEN`
@@ -145,8 +150,8 @@ A read-mostly client of the Workspaces API for operators and users.
 
 - List workspaces in a namespace picked from the configured namespaces, and
   create, edit and delete them.
-- Planned: show a workspace's live and past AI transcript (from the Workspaces events
-  stream).
+- Show a workspace's live and past transcript (messages, reasoning, tool
+  calls, sub-agents, errors) from the session log, and send messages.
 - Planned: show telemetry and consumption (tokens, premium requests, turn durations,
   box time) from the Workspaces API.
 

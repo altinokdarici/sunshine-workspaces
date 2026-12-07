@@ -171,6 +171,43 @@ describe("agent host", () => {
     ]);
   });
 
+  it("ships new complete session-log lines by byte offset", async () => {
+    const write =
+      'd="$COPILOT_HOME/session-state/$WORKSPACES_SESSION_ID"; mkdir -p "$d"; ' +
+      'printf \'{"type":"user.message","id":"%s"}\\n{"partial":\' "$1" >> "$d/events.jsonl"';
+    const { svc, host, home } = await setup(
+      [
+        json(message("a")),
+        json({}),
+        json({}),
+        json(message("b")),
+        json({}),
+        json({}),
+      ],
+      write,
+    );
+    await host.step();
+    await host.step();
+    const events = svc.calls
+      .filter((c) => c.url.endsWith("/events"))
+      .map((c) => JSON.parse(c.body));
+    expect(events).toEqual([
+      {
+        offset: 0,
+        lines: [
+          '{"type":"user.message","id":"a"}',
+        ],
+      },
+      {
+        offset: 33,
+        lines: [
+          '{"partial":{"type":"user.message","id":"b"}',
+        ],
+      },
+    ]);
+    expect(readFileSync(join(home, "workspaces-events-offset"), "utf8")).toBe("77");
+  });
+
   it("starts the Copilot session on the first turn and resumes it later", async () => {
     // A stand-in `copilot` that prints its arguments.
     const bin = tempDir("bin-");
