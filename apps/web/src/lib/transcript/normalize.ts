@@ -222,6 +222,8 @@ export const createNormalizer = () => {
   const seen = new Set<string>();
   /** Sub-agent id → the tool call that started it (fallback parent link). */
   const agentCall = new Map<string, string>();
+  /** The session's current model, to drop model_change notices that change nothing. */
+  let model: string | undefined;
 
   const current = () => {
     let turn = turns.at(-1);
@@ -274,6 +276,13 @@ export const createNormalizer = () => {
     const draft = draftOf(event.type, data);
     if (!draft) {
       return;
+    }
+    if (draft.kind === "system" && draft.model !== undefined) {
+      const same = draft.subtype === "model_change" && draft.model === model;
+      model = draft.model;
+      if (same) {
+        return;
+      }
     }
     const turn = current();
     if (turn.entries.length >= MAX_ENTRIES) {

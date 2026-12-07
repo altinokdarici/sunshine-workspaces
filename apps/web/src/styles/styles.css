@@ -1,4 +1,6 @@
 :root {
+  --header-h: 56px;
+  --sticky-top: var(--header-h);
   --font-ui:
     -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI Variable", "Segoe UI",
     Inter, Roboto, ui-sans-serif, system-ui, sans-serif;
@@ -51,7 +53,7 @@
   --on-accent: #1f1300;
   --link: #2257d6;
   --focus: #2f6bff;
-  --topbar-bg: rgba(250, 250, 251, 0.78);
+  --header-bg: rgba(250, 250, 251, 0.78);
 
   --ok: #157238;
   --ok-soft: #e3f6e9;
@@ -94,7 +96,7 @@
   --accent-strong: #f59e0b;
   --link: #8ab4ff;
   --focus: #6d9bff;
-  --topbar-bg: rgba(11, 12, 15, 0.72);
+  --header-bg: rgba(11, 12, 15, 0.72);
 
   --ok: #5ad48a;
   --ok-soft: #0f2419;
@@ -223,15 +225,19 @@ button {
   position: sticky;
   top: 0;
   z-index: 20;
-  height: 56px;
-  background: var(--topbar-bg);
+  height: var(--header-h);
+  background: var(--header-bg);
   backdrop-filter: saturate(180%) blur(14px);
   -webkit-backdrop-filter: saturate(180%) blur(14px);
   border-bottom: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
   transition: transform 0.25s var(--ease);
 }
 
-.topbar.hidden {
+.scrolled-down {
+  --sticky-top: 0px;
+}
+
+.scrolled-down .topbar {
   transform: translateY(-100%);
 }
 
@@ -256,35 +262,6 @@ button {
   font-size: 15px;
   font-weight: 650;
   letter-spacing: -0.015em;
-}
-
-nav {
-  display: flex;
-  gap: 2px;
-  margin-left: var(--s4);
-}
-
-.nav-link {
-  padding: 6px 10px;
-  border-radius: var(--r-md);
-  font-size: var(--text-13);
-  font-weight: 600;
-  line-height: 1.2;
-  color: var(--muted);
-  transition:
-    background var(--dur) var(--ease),
-    color var(--dur) var(--ease);
-}
-
-.nav-link:hover {
-  color: var(--text);
-  background: var(--hover);
-}
-
-.nav-link.active {
-  color: var(--text);
-  background: var(--sunken);
-  box-shadow: inset 0 0 0 1px var(--border);
 }
 
 .ns-picker {
@@ -867,11 +844,21 @@ a.row:hover {
 
 .detail-head {
   position: sticky;
-  top: 56px;
-  z-index: 5;
+  top: var(--sticky-top);
+  z-index: 10;
+  margin-top: calc(-1 * var(--s8));
+  padding-top: var(--s8);
   background: var(--bg);
+  box-shadow: 0 0 0 100vmax var(--bg);
+  clip-path: inset(0 -100vmax);
+  transition: top 0.25s var(--ease);
   padding-bottom: var(--s5);
   border-bottom: 1px solid var(--border);
+}
+
+.detail-head .back {
+  display: block;
+  margin-bottom: var(--s3);
 }
 
 .title-row {
@@ -1062,10 +1049,6 @@ a.row:hover {
     padding-right: var(--s4);
   }
 
-  nav {
-    display: none;
-  }
-
   .search-pill {
     width: 100%;
   }
@@ -1083,9 +1066,10 @@ a.row:hover {
   .shimmer,
   .pulse,
   .dot-live::after,
-  .topbar {
+  .topbar,
+  .detail-head {
     animation: none;
-    transition: none;
+    transition-duration: 0.01ms;
   }
 }
 

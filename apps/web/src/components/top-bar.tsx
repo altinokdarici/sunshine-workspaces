@@ -1,23 +1,19 @@
-import { useHideOnScroll } from "../hooks/use-hide-on-scroll.js";
-import { href, matchRoute } from "../lib/router.js";
+import { useEffect, useRef } from "react";
+import { href } from "../lib/router.js";
+import { shyHeader } from "../lib/shy-header.js";
 import { Link } from "./link.js";
 import { NamespacePicker } from "./namespace-picker.js";
 import { ThemeToggle } from "./theme-toggle.js";
 
-export const TopBar = ({ url, ns }: { url: URL; ns: string }) => {
-  const hidden = useHideOnScroll(56);
-  const onList = matchRoute(url.pathname).name === "list";
+export const TopBar = ({ ns }: { ns: string }) => {
+  const ref = useRef<HTMLElement>(null);
+  useEffect(() => (ref.current ? shyHeader(ref.current) : undefined), []);
   return (
-    <header className={hidden ? "topbar hidden" : "topbar"}>
+    <header className="topbar" ref={ref}>
       <div className="topbar-inner">
         <Link to={href("/", ns)} className="brand">
           <span className="brand-name">Workspaces</span>
         </Link>
-        <nav aria-label="Main">
-          <Link to={href("/", ns)} className={onList ? "nav-link active" : "nav-link"}>
-            Workspaces
-          </Link>
-        </nav>
         <div className="spacer" />
         <NamespacePicker ns={ns} />
         <ThemeToggle />

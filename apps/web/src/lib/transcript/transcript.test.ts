@@ -718,7 +718,48 @@ describe("buildView", () => {
   });
 });
 
+describe("model notices", () => {
+  it("drops model_change when the model is unchanged", () => {
+    const norm = createNormalizer();
+    norm.push([
+      ev("session.start", {
+        selectedModel: "a",
+      }),
+      ev("session.model_change", {
+        newModel: "a",
+      }),
+      ev("session.model_change", {
+        newModel: "b",
+      }),
+      ev("session.model_change", {
+        newModel: "b",
+      }),
+    ]);
+    expect(
+      norm
+        .turns()[0]
+        ?.entries.filter((e) => e.subtype === "model_change")
+        .map((e) => e.model),
+    ).toEqual([
+      "b",
+    ]);
+  });
+});
+
 describe("argSummary", () => {
+  it("summarizes apply_patch bodies by file", () => {
+    const patch =
+      "*** Begin Patch\n*** Update File: /a.ts\n@@\n*** Add File: /b.ts\n+x\n*** Delete File: /c.ts\n*** End Patch";
+    expect(argSummary(JSON.stringify(patch))).toBe("/a.ts +2 more");
+    expect(
+      argSummary(
+        JSON.stringify({
+          input: "*** Add File: /only.txt\n+x",
+        }),
+      ),
+    ).toBe("/only.txt");
+  });
+
   it("takes the first present key and caps at 140 chars", () => {
     expect(
       argSummary(

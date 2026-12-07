@@ -119,8 +119,8 @@ export const WorkspacePage = ({ ns, wsKey }: { ns: string; wsKey: string }) => {
   const when = (iso: string) => new Date(iso).toLocaleString();
   return (
     <>
-      {back}
       <div className="detail-head">
+        {back}
         <div className="title-row">
           <h1>{w.key}</h1>
           <Badge state={w.state} />

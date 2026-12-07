@@ -19,7 +19,7 @@ export const App = () => {
   ]);
   return (
     <>
-      <TopBar url={url} ns={ns} />
+      <TopBar ns={ns} />
       <main className="page">
         {route.name === "list" ? (
           <WorkspacesPage key={ns} ns={ns} url={url} />

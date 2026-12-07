@@ -118,7 +118,39 @@ const parseArgs = (args: string | undefined): Record<string, unknown> => {
   }
 };
 
+const PATCH_FILE = /^\*\*\* (?:Update|Add|Delete) File: (.+)$/gm;
+
+/** "path +N more" for an apply_patch body, or undefined if it isn't one. */
+const patchSummary = (args: string | undefined) => {
+  let body: unknown;
+  try {
+    body = args ? JSON.parse(args) : undefined;
+  } catch {
+    body = args;
+  }
+  const text =
+    typeof body === "string"
+      ? body
+      : typeof body === "object" && body !== null
+        ? Object.values(body).find((v) => typeof v === "string" && v.includes("*** "))
+        : undefined;
+  if (typeof text !== "string") {
+    return undefined;
+  }
+  const paths = [
+    ...text.matchAll(PATCH_FILE),
+  ].map((m) => (m[1] ?? "").trim());
+  if (!paths.length) {
+    return undefined;
+  }
+  return paths.length > 1 ? `${paths[0]} +${paths.length - 1} more` : paths[0];
+};
+
 export const argSummary = (args: string | undefined) => {
+  const patch = patchSummary(args);
+  if (patch) {
+    return patch.length > SUMMARY_MAX ? `${patch.slice(0, SUMMARY_MAX - 1)}…` : patch;
+  }
   const parsed = parseArgs(args);
   for (const key of SUMMARY_KEYS) {
     const v = parsed[key];
