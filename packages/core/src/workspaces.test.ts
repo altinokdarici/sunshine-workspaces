@@ -335,10 +335,15 @@ describe("workspace boxes", () => {
         namespace: "team-a",
         key: "w",
         image: "img:1",
+        env: {
+          WORKSPACES_TOKEN: expect.any(String),
+          WORKSPACES_WORKSPACE: "team-a/w",
+        },
       },
     ]);
     const got = await core.workspaces.get(ctx, "team-a", "w");
     expect(got.ok && "boxRef" in got.value).toBe(false);
+    expect(got.ok && "tokenHash" in got.value).toBe(false);
     await core.workspaces.delete(ctx, "team-a", "w");
     expect(box.boxes.size).toBe(0);
   });

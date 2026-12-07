@@ -1,6 +1,7 @@
+import { createFakeRuntime } from "@workspaces/box";
 import { createCore } from "@workspaces/core";
 import { describe, expect, it } from "vitest";
-import { createApp } from "./app.js";
+import { createApp, createInternalApp } from "./app.js";
 
 const send = (app: ReturnType<typeof createApp>, method: string, path: string, body?: unknown) =>
   app.request(path, {
@@ -196,5 +197,140 @@ describe("DELETE /api/v1/namespaces/:ns/workspaces/:key", () => {
     const res = await send(app, "DELETE", "/api/v1/namespaces/team-a/workspaces/w");
     expect(res.status).toBe(204);
     expect((await send(app, "DELETE", "/api/v1/namespaces/team-a/workspaces/w")).status).toBe(404);
+  });
+});
+
+describe("messages", () => {
+  const setup = async () => {
+    const box = createFakeRuntime();
+    const core = createCore({
+      runtimeFor: () => box,
+      pollIntervalMs: 5,
+      boxEnv: {
+        WORKSPACES_URL: "http://svc",
+      },
+    });
+    const app = createApp(core);
+    const internal = createInternalApp(core);
+    await post(app, "/api/v1/namespaces/default/workspaces/w");
+    await post(app, "/api/v1/namespaces/default/workspaces/other");
+    const envs = [
+      ...box.boxes.values(),
+    ].map((b) => b.spec.env ?? {});
+    const base = "/internal/v1/namespaces/default/workspaces/w";
+    const agent = (
+      method: string,
+      path: string,
+      body?: unknown,
+      token = envs[0]?.WORKSPACES_TOKEN,
+    ) =>
+      internal.request(`${base}${path}`, {
+        method,
+        headers: {
+          "content-type": "application/json",
+          authorization: `Bearer ${token}`,
+        },
+        body: body === undefined ? undefined : JSON.stringify(body),
+      });
+    return {
+      app,
+      agent,
+      envs,
+    };
+  };
+
+  it("passes the box its env", async () => {
+    const { envs } = await setup();
+    expect(envs[0]).toMatchObject({
+      WORKSPACES_URL: "http://svc",
+      WORKSPACES_WORKSPACE: "default/w",
+    });
+    expect(envs[0]?.WORKSPACES_TOKEN).toMatch(/.{20,}/);
+  });
+
+  it("queues, claims and completes messages in order", async () => {
+    const { app, agent } = await setup();
+    const first = await post(app, "/api/v1/namespaces/default/workspaces/w/messages", {
+      text: "one",
+    });
+    expect(first.status).toBe(201);
+    expect(await first.json()).toMatchObject({
+      text: "one",
+      status: "queued",
+    });
+    await post(app, "/api/v1/namespaces/default/workspaces/w/messages", {
+      text: "two",
+    });
+
+    const claimed = await (await agent("GET", "/messages/next")).json();
+    expect(claimed).toMatchObject({
+      text: "one",
+      status: "running",
+    });
+    // A restarted host gets the running message again.
+    expect(await (await agent("GET", "/messages/next")).json()).toMatchObject({
+      id: claimed.id,
+    });
+    expect(
+      (
+        await agent("POST", `/messages/${claimed.id}/result`, {
+          answer: "hi",
+        })
+      ).status,
+    ).toBe(200);
+    expect(
+      (
+        await agent("POST", `/messages/${claimed.id}/result`, {
+          answer: "again",
+        })
+      ).status,
+    ).toBe(409);
+
+    const second = await (await agent("GET", "/messages/next")).json();
+    await agent("POST", `/messages/${second.id}/result`, {
+      error: "boom",
+    });
+
+    const list = await (
+      await app.request("/api/v1/namespaces/default/workspaces/w/messages")
+    ).json();
+    expect(list.items.map((m: { status: string }) => m.status)).toEqual([
+      "done",
+      "failed",
+    ]);
+    expect(list.items[0]).toMatchObject({
+      text: "one",
+      answer: "hi",
+    });
+    expect(list.items[1]).toMatchObject({
+      text: "two",
+      error: "boom",
+    });
+  });
+
+  it("returns 204 when nothing arrives before the wait ends", async () => {
+    const { agent } = await setup();
+    expect((await agent("GET", "/messages/next?wait=0")).status).toBe(204);
+  });
+
+  it("rejects a missing token or another workspace's token", async () => {
+    const { agent, envs } = await setup();
+    expect((await agent("GET", "/messages/next", undefined, "nope")).status).toBe(401);
+    expect(
+      (await agent("GET", "/messages/next", undefined, envs[1]?.WORKSPACES_TOKEN)).status,
+    ).toBe(401);
+  });
+
+  it("deletes messages with the workspace", async () => {
+    const { app } = await setup();
+    await post(app, "/api/v1/namespaces/default/workspaces/w/messages", {
+      text: "one",
+    });
+    await send(app, "DELETE", "/api/v1/namespaces/default/workspaces/w");
+    await post(app, "/api/v1/namespaces/default/workspaces/w");
+    const list = await (
+      await app.request("/api/v1/namespaces/default/workspaces/w/messages")
+    ).json();
+    expect(list.items).toEqual([]);
   });
 });

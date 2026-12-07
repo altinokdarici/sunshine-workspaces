@@ -8,6 +8,8 @@ Each workspace owns a box, created and destroyed through the `BoxRuntime` return
 
 Workspaces persist through `createStore(backend)` over a `@workspaces/store` `Backend` (defaults to the in-memory backend). Updates and deletes are conditional on the etag read, so concurrent writers get `Conflict` instead of lost updates. Partition: `workspaces/<namespace>` (key = workspace key).
 
+Messages live in partition `messages/<namespace>/<key>` with ids that sort by creation. `messages.next` claims the oldest queued message by etag CAS (at most one running per workspace), and `messages.complete` records the answer or error. At create, each box gets a random token (only its sha256 is stored) and `boxEnv` plus `WORKSPACES_TOKEN`/`WORKSPACES_WORKSPACE` as env. `messages.authorize` checks the token. Deleting a workspace deletes its messages.
+
 ## Boundaries
 
 No HTTP or other transport concerns. No reading config or env; dependencies are passed in.

@@ -1,5 +1,6 @@
 import { type BoxRuntime, type BoxSettings, createFakeRuntime } from "@workspaces/box";
 import { createMemoryStore } from "@workspaces/store";
+import { createMessages } from "./messages.js";
 import { createNamespaces, type NamespaceDef } from "./namespaces.js";
 import { createStore, type Store } from "./store.js";
 import { createWorkspaces } from "./workspaces.js";
@@ -17,6 +18,10 @@ export type CoreDeps = {
   namespaces?: NamespaceDef[];
   /** Returns the runtime for a box's settings. Defaults to one shared fake runtime. */
   runtimeFor?: (box: BoxSettings) => BoxRuntime;
+  /** Extra env passed to every box, e.g. `WORKSPACES_URL`. */
+  boxEnv?: Record<string, string>;
+  /** How often a message long-poll re-checks the store. */
+  pollIntervalMs?: number;
 };
 
 const fallbackNamespaces: NamespaceDef[] = [
@@ -36,6 +41,8 @@ export const createCore = ({
   now = () => new Date(),
   namespaces = fallbackNamespaces,
   runtimeFor,
+  boxEnv = {},
+  pollIntervalMs,
 }: CoreDeps = {}) => {
   const defs = new Map(
     namespaces.map((n) => [
@@ -54,6 +61,16 @@ export const createCore = ({
       now,
       defs,
       runtimeFor: runtimeFor ?? (() => fake),
+      boxEnv,
+    }),
+    messages: createMessages({
+      store,
+      now,
+      ...(pollIntervalMs === undefined
+        ? {}
+        : {
+            pollIntervalMs,
+          }),
     }),
   };
 };

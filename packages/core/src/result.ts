@@ -1,5 +1,5 @@
 export type CoreError = {
-  kind: "Conflict" | "NotFound" | "Unavailable";
+  kind: "Conflict" | "NotFound" | "Unauthorized" | "Unavailable";
   message: string;
 };
 

@@ -3,7 +3,7 @@
     "github": {
       "box": {
         "type": "docker",
-        "image": "alpine:3"
+        "image": "workspaces/default:dev"
       },
       "defaultTtl": "7d",
       "labels": {

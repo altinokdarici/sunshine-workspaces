@@ -38,8 +38,8 @@ How the Workspaces Service is built inside. For the components around it, see
   (`StoreConflict` on failure), and ordered prefix `list`. SQLite
   (`@workspaces/store-sqlite`) and in-memory backends are implemented; hosted
   backends (e.g. Postgres, Cosmos DB) are future work. Every backend must pass
-  the shared contract suite. Only workspaces are stored; namespaces come from
-  config.
+  the shared contract suite. Workspaces and their messages are stored (partition
+  `messages/<ns>/<key>`); namespaces come from config.
 - **Telemetry** (planned): OpenTelemetry traces, metrics and logs.
 
 ## Call context
@@ -75,6 +75,24 @@ serve(createApp(core));
 - Modules are factory functions returning plain objects, not classes.
   Interfaces are TypeScript types, and test fakes are object literals.
 
+## Internal API (agent host)
+
+Boxes call `/internal/v1/namespaces/{ns}/workspaces/{key}/…` with
+`Authorization: Bearer <box token>`:
+
+- `GET messages/next?wait=<0..30 s>` claims the oldest queued message (an etag
+  CAS sets it to `running`) and returns it, or `204` on timeout. If a message
+  is already running it is returned again, so there is at most one running
+  message per workspace.
+- `POST messages/{id}/result` with `{answer}` or `{error}` marks it `done` or
+  `failed` (`409` if it is not running).
+
+The box token is 32 random bytes made at workspace create. Only its sha256 is
+stored on the workspace record. A token only authorizes its own workspace;
+anything else gets `401`. The token reaches the box as env through
+`BoxRuntime.create({ env })`, with `WORKSPACES_URL` (from
+`WORKSPACES_INTERNAL_URL`) and `WORKSPACES_WORKSPACE`.
+
 ## Configuration
 
 Namespaces are declared in a JSON file (`WORKSPACES_CONFIG`, default
@@ -85,7 +103,7 @@ once at startup; the server refuses to start on any error.
 {
   "namespaces": {
     "github": {
-      "box": { "type": "docker", "image": "alpine:3" },
+      "box": { "type": "docker", "image": "workspaces/default:dev" },
       "defaultTtl": "7d",
       "labels": { "team": "x" }
     }
@@ -100,7 +118,7 @@ once at startup; the server refuses to start on any error.
 - `defaultTtl` (ISO 8601 or shorthand like `7d`, `12h`; default `P14D`) applies
   when a workspace is created without a `ttl`.
 - Without a config file the server runs one `default` namespace on Docker with
-  `alpine:3` (or the fake box when `WORKSPACES_BOX=fake`).
+  `workspaces/default:dev` (or the fake box when `WORKSPACES_BOX=fake`).
 - Port, host, store and web root are environment variables; see
   `apps/server/README.md`.
 

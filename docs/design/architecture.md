@@ -89,13 +89,29 @@ implementing that interface, without changes to the rest of Workspaces or the Ag
 
 It knows nothing about messages, agents or callers' domains.
 
-### 4. Agent Host (in the box) — planned
+### 4. Agent Host (in the box)
 
-Not implemented yet; this section is the design.
+**Implemented today (slice 1).** `packages/agent-host` is a small Node program,
+bundled into the default image (`images/default`). It **pulls** work. The
+service never execs into the box for messages; it only creates and destroys
+boxes through `BoxRuntime`.
 
-Runs the real **Copilot CLI** inside the box, so the agent behaves exactly like
-local Copilot CLI (custom agents, skills, MCP config, permissions). Two parts,
-both baked into the box image:
+- At workspace create the service generates a random **box token**, stores only
+  its sha256 on the workspace record, and passes the box `WORKSPACES_URL`,
+  `WORKSPACES_TOKEN` and `WORKSPACES_WORKSPACE` (`<ns>/<key>`) as env.
+- The host long-polls `GET /internal/v1/…/messages/next`, runs
+  `copilot -p <text> --allow-all --no-ask-user --no-auto-update --silent` in
+  `/work` (the first turn uses `--session-id <uuid from the workspace>`, later
+  turns `--resume=<id>`), and posts stdout (or the stderr tail on failure) to
+  `…/messages/{id}/result`. It retries network errors with backoff.
+- The service allows one running message per workspace and returns it again
+  from `next`, so a restarted host resumes it.
+- Copilot auth is temporary: the server passes its `COPILOT_GITHUB_TOKEN`
+  through to every box.
+
+**Planned design.** Runs the real **Copilot CLI** inside the box, so the agent
+behaves exactly like local Copilot CLI (custom agents, skills, MCP config,
+permissions). Two parts, both baked into the box image:
 
 - **Supervisor** (daemon): starts `copilot` once per workspace with our
   extension loaded and keeps it running. Pulls messages from Workspaces since

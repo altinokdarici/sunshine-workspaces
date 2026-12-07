@@ -1,5 +1,7 @@
 import type {
   CreateWorkspace,
+  Message,
+  MessageList,
   NamespaceList,
   Problem,
   UpdateWorkspace,
@@ -71,4 +73,9 @@ export const api = {
   updateWorkspace: (ns: string, key: string, body: UpdateWorkspace) =>
     request<Workspace>("PUT", ws(ns, key), body),
   deleteWorkspace: (ns: string, key: string) => request<unknown>("DELETE", ws(ns, key)),
+  listMessages: (ns: string, key: string) => request<MessageList>("GET", `${ws(ns, key)}/messages`),
+  sendMessage: (ns: string, key: string, text: string) =>
+    request<Message>("POST", `${ws(ns, key)}/messages`, {
+      text,
+    }),
 };

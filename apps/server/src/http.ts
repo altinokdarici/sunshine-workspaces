@@ -6,6 +6,7 @@ import type { Context } from "hono";
 const statusByKind = {
   Conflict: 409,
   NotFound: 404,
+  Unauthorized: 401,
   Unavailable: 503,
 } as const satisfies Record<CoreError["kind"], number>;
 
