@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { open, stat } from "node:fs/promises";
 import { join } from "node:path";
 import type { Message, MessageResult } from "@workspaces/contract";
 
@@ -16,6 +17,7 @@ export type HostOptions = {
   copilotHome: string;
   workDir: string;
   waitSeconds?: number;
+  shipIntervalMs?: number;
   log?: (line: string) => void;
   signal?: AbortSignal;
 };
@@ -27,6 +29,9 @@ export type Outcome = {
 };
 
 const TAIL = 4000;
+const CHUNK = 1024 * 1024;
+/** How often events are shipped while a turn runs. */
+const SHIP_INTERVAL_MS = 2000;
 
 /** A stable UUID (v5-shaped) derived from the workspace, used as the Copilot session id. */
 export const sessionIdFor = (workspace: string) => {
@@ -37,10 +42,19 @@ export const sessionIdFor = (workspace: string) => {
   return `${x.slice(0, 8)}-${x.slice(8, 12)}-${x.slice(12, 16)}-${x.slice(16, 20)}-${x.slice(20)}`;
 };
 
-const run = (file: string, args: string[], cwd: string): Promise<Outcome> =>
+const run = (
+  file: string,
+  args: string[],
+  cwd: string,
+  env: Record<string, string> = {},
+): Promise<Outcome> =>
   new Promise((resolve) => {
     const child = spawn(file, args, {
       cwd,
+      env: {
+        ...process.env,
+        ...env,
+      },
       stdio: [
         "ignore",
         "pipe",
@@ -91,6 +105,8 @@ export const createAgentHost = (opts: HostOptions) => {
   };
   const sessionId = sessionIdFor(opts.workspace);
   const marker = join(opts.copilotHome, "workspaces-session-started");
+  const eventsFile = join(opts.copilotHome, "session-state", sessionId, "events.jsonl");
+  const offsetFile = join(opts.copilotHome, "workspaces-events-offset");
 
   /** Runs the agent for one prompt. Copilot CLI resumes the same session across turns. */
   const runAgent = async (text: string): Promise<Outcome> => {
@@ -104,6 +120,10 @@ export const createAgentHost = (opts: HostOptions) => {
           text,
         ],
         opts.workDir,
+        {
+          WORKSPACES_SESSION_ID: sessionId,
+          COPILOT_HOME: opts.copilotHome,
+        },
       );
     }
     const started = existsSync(marker);
@@ -170,6 +190,78 @@ export const createAgentHost = (opts: HostOptions) => {
     }
   };
 
+  const readOffset = () => {
+    try {
+      return Number(readFileSync(offsetFile, "utf8")) || 0;
+    } catch {
+      return 0;
+    }
+  };
+
+  /** Posts new complete lines of the session log (≤ ~1 MB per post), tracking the byte offset on disk. */
+  const shipEvents = async () => {
+    let offset = readOffset();
+    for (;;) {
+      const size = await stat(eventsFile).then(
+        (s) => s.size,
+        () => undefined,
+      );
+      if (size === undefined) {
+        return;
+      }
+      if (size < offset) {
+        offset = 0;
+      }
+      if (size === offset) {
+        return;
+      }
+      const file = await open(eventsFile, "r");
+      let buf: Buffer;
+      let end: number;
+      try {
+        // Grow the read until it holds at least one complete line.
+        for (let want = CHUNK; ; want *= 2) {
+          const len = Math.min(want, size - offset);
+          buf = Buffer.alloc(len);
+          await file.read(buf, 0, len, offset);
+          end = buf.lastIndexOf(10);
+          if (end >= 0 || offset + len >= size) {
+            break;
+          }
+        }
+      } finally {
+        await file.close();
+      }
+      if (end < 0) {
+        return;
+      }
+      const lines = buf
+        .subarray(0, end)
+        .toString("utf8")
+        .split("\n")
+        .filter((l) => l.trim());
+      const res = await fetch(`${base}/events`, {
+        method: "POST",
+        headers: {
+          ...headers,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({
+          offset,
+          lines,
+        }),
+      });
+      if (!res.ok) {
+        throw new Error(`events: ${res.status} ${await res.text()}`);
+      }
+      offset += end + 1;
+      mkdirSync(opts.copilotHome, {
+        recursive: true,
+      });
+      writeFileSync(offsetFile, String(offset));
+    }
+  };
+
   /** Retries `fn` with exponential backoff until it succeeds or the host stops. */
   const retry = async <T>(what: string, fn: () => Promise<T>): Promise<T | undefined> => {
     for (let attempt = 0; !opts.signal?.aborted; attempt++) {
@@ -194,7 +286,24 @@ export const createAgentHost = (opts: HostOptions) => {
       return false;
     }
     log(`message ${message.id}: running`);
+    let shipping = false;
+    const timer = setInterval(() => {
+      if (shipping) {
+        return;
+      }
+      shipping = true;
+      shipEvents()
+        .catch((e) => log(`events failed (${(e as Error).message})`))
+        .finally(() => {
+          shipping = false;
+        });
+    }, opts.shipIntervalMs ?? SHIP_INTERVAL_MS);
     const outcome = await runAgent(message.text);
+    clearInterval(timer);
+    while (shipping) {
+      await sleep(20);
+    }
+    await retry("events", shipEvents);
     const result: MessageResult =
       outcome.exitCode === 0
         ? {

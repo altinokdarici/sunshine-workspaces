@@ -52,10 +52,32 @@ export type Store = {
     list(namespace: string, key: string): Promise<Versioned<Message>[]>;
     deleteAll(namespace: string, key: string): Promise<void>;
   };
+  /** Append-only redacted session log, one partition per workspace. Offsets count lines. */
+  session: {
+    append(namespace: string, key: string, lines: string[]): Promise<void>;
+    read(
+      namespace: string,
+      key: string,
+      offset: number,
+      maxBytes: number,
+    ): Promise<{
+      lines: string[];
+      nextOffset: number;
+      more: boolean;
+    }>;
+    deleteAll(namespace: string, key: string): Promise<void>;
+  };
 };
 
 const workspacesOf = (namespace: string) => `workspaces/${namespace}`;
 const messagesOf = (namespace: string, key: string) => `messages/${namespace}/${key}`;
+const sessionOf = (namespace: string, key: string) => `session/${namespace}/${key}`;
+const chunkKey = (start: number) => `c${start.toString().padStart(12, "0")}`;
+
+type Chunk = {
+  start: number;
+  lines: string[];
+};
 
 /** Persists workspaces in a key-value `Backend`. */
 export const createStore = (backend: Backend): Store => {
@@ -95,6 +117,17 @@ export const createStore = (backend: Backend): Store => {
         },
       ]),
     );
+  const clear = async (partition: string) => {
+    const ops: Op[] = [];
+    for await (const row of backend.list(partition)) {
+      ops.push({
+        type: "delete",
+        partition,
+        key: row.key,
+      });
+    }
+    await backend.batch(ops);
+  };
   const scan = async function* <T>(partition: string, after?: string, prefix?: string) {
     for await (const row of backend.list(partition, prefix)) {
       if (after === undefined || row.key > after) {
@@ -148,18 +181,74 @@ export const createStore = (backend: Backend): Store => {
         }
         return items;
       },
-      deleteAll: async (namespace, key) => {
-        const partition = messagesOf(namespace, key);
-        const ops: Op[] = [];
-        for await (const row of backend.list(partition)) {
-          ops.push({
-            type: "delete",
-            partition,
-            key: row.key,
-          });
+      deleteAll: (namespace, key) => clear(messagesOf(namespace, key)),
+    },
+    session: {
+      append: async (namespace, key, lines) => {
+        if (!lines.length) {
+          return;
         }
-        await backend.batch(ops);
+        const partition = sessionOf(namespace, key);
+        for (;;) {
+          const meta = await read<{
+            count: number;
+          }>(partition, "meta");
+          const start = meta?.value.count ?? 0;
+          const chunk: Chunk = {
+            start,
+            lines,
+          };
+          const written = await attempt(
+            backend.batch([
+              {
+                type: "put",
+                partition,
+                key: "meta",
+                value: {
+                  count: start + lines.length,
+                },
+                etag: meta?.etag,
+              },
+              {
+                type: "put",
+                partition,
+                key: chunkKey(start),
+                value: chunk as unknown as Json,
+              },
+            ]),
+          );
+          if (written) {
+            return;
+          }
+        }
       },
+      read: async (namespace, key, offset, maxBytes) => {
+        const lines: string[] = [];
+        let bytes = 0;
+        let next = offset;
+        for await (const row of backend.list(sessionOf(namespace, key), "c")) {
+          const chunk = row.value as unknown as Chunk;
+          for (let i = Math.max(0, offset - chunk.start); i < chunk.lines.length; i++) {
+            const line = chunk.lines[i] ?? "";
+            if (lines.length && bytes + line.length > maxBytes) {
+              return {
+                lines,
+                nextOffset: next,
+                more: true,
+              };
+            }
+            lines.push(line);
+            bytes += line.length;
+            next = chunk.start + i + 1;
+          }
+        }
+        return {
+          lines,
+          nextOffset: next,
+          more: false,
+        };
+      },
+      deleteAll: (namespace, key) => clear(sessionOf(namespace, key)),
     },
   };
 };

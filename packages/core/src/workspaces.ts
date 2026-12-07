@@ -182,6 +182,7 @@ export const createWorkspaces = ({ store, now, defs, runtimeFor, boxEnv }: Works
       return err("Unavailable", `Box could not be destroyed: ${(e as Error).message}`);
     }
     await store.messages.deleteAll(namespace, key);
+    await store.session.deleteAll(namespace, key);
     await store.workspaces.delete(namespace, key, existing.etag);
     return ok(undefined);
   },

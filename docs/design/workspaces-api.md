@@ -208,7 +208,16 @@ at a time and reports the answer.
 }
 ```
 
-Deleting a workspace deletes its messages. Planned: `payload`,
+#### `GET /workspaces/{key}/session?offset=N`
+
+The agent's redacted session log (Copilot `events.jsonl` lines plus
+`workspaces.turn` markers), from line `offset`. Returns up to 2 MiB:
+
+```ts
+{ lines: string[]; nextOffset: number; more: boolean }
+```
+
+Deleting a workspace deletes its messages and session log. Planned: `payload`,
 `idempotencyKey`, paging and waking hibernated boxes.
 
 ### Usage (planned)

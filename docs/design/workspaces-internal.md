@@ -84,6 +84,16 @@ Boxes call `/internal/v1/namespaces/{ns}/workspaces/{key}/…` with
   CAS sets it to `running`) and returns it, or `204` on timeout. If a message
   is already running it is returned again, so there is at most one running
   message per workspace.
+- `POST events` with `{offset, lines[]}` appends new complete lines of
+  Copilot's `events.jsonl` (`offset` is the box's byte offset, informational).
+  Each line is redacted before it is stored: `hook.*`, `session.binary_asset`
+  and `system.message` are dropped; opaque keys (`encryptedContent`,
+  `reasoningOpaque`, `signature`, …) are stripped; GitHub tokens, JWTs,
+  bearer/basic values and `sig=` are masked; strings cap at 32 KiB, depth at
+  32, and a line over 1 MiB becomes `{type, id, data:{truncated:true}}`.
+  Lines of type `workspaces.turn` from the box are rejected: the service itself
+  appends `{type:"workspaces.turn", messageId, ts}` when it claims a message,
+  so every turn's events follow its marker.
 - `POST messages/{id}/result` with `{answer}` or `{error}` marks it `done` or
   `failed` (`409` if it is not running).
 

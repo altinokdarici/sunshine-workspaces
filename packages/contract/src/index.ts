@@ -150,6 +150,28 @@ export const NextMessageQuery = z.object({
   wait: z.coerce.number().int().min(0).max(30).default(0),
 });
 
+/** Internal API: new complete lines of the agent's session log, read from `offset` in the box. */
+export const SessionEvents = z.object({
+  offset: z.number().int().min(0),
+  lines: z.array(z.string()).max(100_000),
+});
+export type SessionEvents = z.infer<typeof SessionEvents>;
+
+export const SessionQuery = z.object({
+  offset: z.coerce.number().int().min(0).default(0),
+});
+
+/** A page of the redacted session log. `offset` and `nextOffset` count lines. */
+export const SessionPage = z.object({
+  lines: z.array(z.string()),
+  nextOffset: z.number().int(),
+  more: z.boolean(),
+});
+export type SessionPage = z.infer<typeof SessionPage>;
+
+/** The marker the service writes when a message is claimed; boxes may not send it. */
+export const TURN_EVENT = "workspaces.turn";
+
 export const Problem = z.object({
   type: z.string(),
   title: z.string(),

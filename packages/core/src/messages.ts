@@ -1,6 +1,14 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
-import type { Message, MessageList, MessageResult, SendMessage } from "@workspaces/contract";
+import {
+  type Message,
+  type MessageList,
+  type MessageResult,
+  type SendMessage,
+  type SessionPage,
+  TURN_EVENT,
+} from "@workspaces/contract";
 import type { Ctx } from "./ctx.js";
+import { redactLine } from "./redact.js";
 import { err, ok, type Result } from "./result.js";
 import type { Store, Versioned } from "./store.js";
 
@@ -62,6 +70,14 @@ export const createMessages = ({ store, now, pollIntervalMs = 250 }: MessagesDep
         startedAt: now().toISOString(),
       };
       if (await store.messages.update(namespace, key, message, queued.etag)) {
+        // Starts the turn in the session log, before any of the agent's events for it.
+        await store.session.append(namespace, key, [
+          JSON.stringify({
+            type: TURN_EVENT,
+            messageId: message.id,
+            ts: message.startedAt,
+          }),
+        ]);
         return message;
       }
     }
@@ -142,6 +158,40 @@ export const createMessages = ({ store, now, pollIntervalMs = 250 }: MessagesDep
         }
         await sleep(Math.min(pollIntervalMs, left), ctx.signal);
       }
+    },
+
+    /** Appends the box's session-log lines, redacted. Turn markers from the box are dropped. */
+    async appendEvents(
+      _ctx: Ctx,
+      namespace: string,
+      key: string,
+      lines: string[],
+    ): Promise<
+      Result<{
+        accepted: number;
+      }>
+    > {
+      if (!(await exists(namespace, key))) {
+        return err("NotFound", `Workspace '${key}' not found`);
+      }
+      const kept = lines.flatMap((line) => redactLine(line, TURN_EVENT) ?? []);
+      await store.session.append(namespace, key, kept);
+      return ok({
+        accepted: kept.length,
+      });
+    },
+
+    /** Up to 2 MiB of the session log from line `offset`. */
+    async session(
+      _ctx: Ctx,
+      namespace: string,
+      key: string,
+      offset: number,
+    ): Promise<Result<SessionPage>> {
+      if (!(await exists(namespace, key))) {
+        return err("NotFound", `Workspace '${key}' not found`);
+      }
+      return ok(await store.session.read(namespace, key, offset, 2 * 1024 * 1024));
     },
 
     async complete(

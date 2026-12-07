@@ -4,6 +4,7 @@ import type {
   MessageList,
   NamespaceList,
   Problem,
+  SessionPage,
   UpdateWorkspace,
   Workspace,
   WorkspaceList,
@@ -78,4 +79,6 @@ export const api = {
     request<Message>("POST", `${ws(ns, key)}/messages`, {
       text,
     }),
+  getSession: (ns: string, key: string, offset: number) =>
+    request<SessionPage>("GET", `${ws(ns, key)}/session?offset=${offset}`),
 };
