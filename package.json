@@ -11,7 +11,8 @@
     "typecheck": "tsc -b",
     "lint": "biome check .",
     "format": "biome format --write .",
-    "test": "vitest run"
+    "test": "vitest run",
+    "image:build": "pnpm --filter @workspaces/agent-host build && docker build -f images/default/Dockerfile -t workspaces/default:dev packages/agent-host/dist"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.9",

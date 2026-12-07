@@ -8,6 +8,7 @@ import { EmptyState } from "../components/empty-state.js";
 import { InfoCell } from "../components/info-cell.js";
 import { LabelChips } from "../components/label-chips.js";
 import { Link } from "../components/link.js";
+import { MessagesPanel } from "../components/messages-panel.js";
 import { SkeletonRows } from "../components/skeleton-rows.js";
 import { Stat } from "../components/stat.js";
 import { shortRelative } from "../lib/format.js";
@@ -177,6 +178,7 @@ export const WorkspacePage = ({ ns, wsKey }: { ns: string; wsKey: string }) => {
           </InfoCell>
         </div>
       )}
+      <MessagesPanel ns={ns} wsKey={w.key} />
     </>
   );
 };

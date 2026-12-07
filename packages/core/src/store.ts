@@ -1,6 +1,6 @@
 import type { BoxRef, BoxSettings } from "@workspaces/box";
-import type { Workspace, WorkspaceState } from "@workspaces/contract";
-import { type Backend, isStoreConflict, type Json } from "@workspaces/store";
+import type { Message, Workspace, WorkspaceState } from "@workspaces/contract";
+import { type Backend, isStoreConflict, type Json, type Op } from "@workspaces/store";
 
 /** Internal record: the wire `Workspace` plus fields never sent to clients. */
 export type StoredWorkspace = Workspace & {
@@ -11,6 +11,8 @@ export type StoredWorkspace = Workspace & {
    * Missing on records written before namespaces moved to config.
    */
   box?: BoxSettings;
+  /** sha256 (hex) of the box token the agent host authenticates with. */
+  tokenHash?: string;
 };
 
 /** A record with the etag it was read at, for conditional writes. */
@@ -41,9 +43,19 @@ export type Store = {
     /** Workspaces sorted by key, starting after `after`, matching every filter. */
     list(namespace: string, options: WorkspaceListOptions): Promise<StoredWorkspace[]>;
   };
+  /** One partition per workspace; ids sort in creation order. */
+  messages: {
+    create(namespace: string, key: string, message: Message): Promise<boolean>;
+    update(namespace: string, key: string, message: Message, etag: string): Promise<boolean>;
+    get(namespace: string, key: string, id: string): Promise<Versioned<Message> | undefined>;
+    /** All messages of a workspace, oldest first, with their etags. */
+    list(namespace: string, key: string): Promise<Versioned<Message>[]>;
+    deleteAll(namespace: string, key: string): Promise<void>;
+  };
 };
 
 const workspacesOf = (namespace: string) => `workspaces/${namespace}`;
+const messagesOf = (namespace: string, key: string) => `messages/${namespace}/${key}`;
 
 /** Persists workspaces in a key-value `Backend`. */
 export const createStore = (backend: Backend): Store => {
@@ -119,6 +131,34 @@ export const createStore = (backend: Backend): Store => {
           }
         }
         return items;
+      },
+    },
+    messages: {
+      create: (namespace, key, message) => put(messagesOf(namespace, key), message.id, message),
+      update: (namespace, key, message, etag) =>
+        put(messagesOf(namespace, key), message.id, message, etag),
+      get: (namespace, key, id) => read(messagesOf(namespace, key), id),
+      list: async (namespace, key) => {
+        const items: Versioned<Message>[] = [];
+        for await (const row of backend.list(messagesOf(namespace, key))) {
+          items.push({
+            value: row.value as Message,
+            etag: row.etag,
+          });
+        }
+        return items;
+      },
+      deleteAll: async (namespace, key) => {
+        const partition = messagesOf(namespace, key);
+        const ops: Op[] = [];
+        for await (const row of backend.list(partition)) {
+          ops.push({
+            type: "delete",
+            partition,
+            key: row.key,
+          });
+        }
+        await backend.batch(ops);
       },
     },
   };

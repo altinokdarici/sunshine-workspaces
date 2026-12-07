@@ -105,6 +105,51 @@ export const WorkspaceList = z.object({
 });
 export type WorkspaceList = z.infer<typeof WorkspaceList>;
 
+export const MessageStatus = z.enum([
+  "queued",
+  "running",
+  "done",
+  "failed",
+]);
+export type MessageStatus = z.infer<typeof MessageStatus>;
+
+export const Message = z.object({
+  id: z.string(),
+  text: z.string(),
+  status: MessageStatus,
+  answer: z.string().optional(),
+  error: z.string().optional(),
+  createdAt: z.string(),
+  startedAt: z.string().optional(),
+  finishedAt: z.string().optional(),
+});
+export type Message = z.infer<typeof Message>;
+
+export const SendMessage = z.object({
+  text: z.string().min(1).max(100_000),
+});
+export type SendMessage = z.infer<typeof SendMessage>;
+
+export const MessageList = z.object({
+  items: z.array(Message),
+});
+export type MessageList = z.infer<typeof MessageList>;
+
+/** Internal API: the agent host reports a message's outcome. */
+export const MessageResult = z.union([
+  z.strictObject({
+    answer: z.string(),
+  }),
+  z.strictObject({
+    error: z.string(),
+  }),
+]);
+export type MessageResult = z.infer<typeof MessageResult>;
+
+export const NextMessageQuery = z.object({
+  wait: z.coerce.number().int().min(0).max(30).default(0),
+});
+
 export const Problem = z.object({
   type: z.string(),
   title: z.string(),

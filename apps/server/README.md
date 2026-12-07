@@ -9,6 +9,9 @@ HTTP server for the Workspaces Service. A thin Hono layer around `@workspaces/co
 - `WORKSPACES_BOX`: only used when there is no config file: `docker` (default) or `fake` (in-memory, no Docker needed) for the fallback `default` namespace.
 - `WORKSPACES_STORE`: `sqlite` (default) or `memory` (lost on restart).
 - `WORKSPACES_DB_PATH` (`./data/workspaces.db`): SQLite file; its directory is created if missing.
+- `WORKSPACES_INTERNAL_URL` (`http://host.docker.internal:<internal port>`): the service URL as boxes reach it, passed to each box as `WORKSPACES_URL`.
+- `WORKSPACES_INTERNAL_HOST`, `WORKSPACES_INTERNAL_PORT` (port + 1): when the host is set, the internal (agent host) API gets its own listener there, e.g. the docker0 address. Otherwise it shares the public listener.
+- `COPILOT_GITHUB_TOKEN`, `WORKSPACES_AGENT_CMD`: passed through to every box when set. **Temporary** until per-workspace credentials exist.
 - `WORKSPACES_WEB_ROOT` (`apps/web/dist/public`): built web UI, served at `/`. Paths outside `/api` that match no file fall back to `index.html` for client routing.
 
 ## Namespaces config
@@ -21,7 +24,7 @@ Namespaces are declared in a JSON file and are read-only over the API (only `GET
     "github": {
       "box": {
         "type": "docker",
-        "image": "alpine:3"
+        "image": "workspaces/default:dev"
       },
       "defaultTtl": "7d",
       "labels": {
@@ -33,11 +36,11 @@ Namespaces are declared in a JSON file and are read-only over the API (only `GET
 ```
 
 - Names match `^[a-z0-9][a-z0-9-]{0,62}$`; at least one is required.
-- `box.type` picks the box package; the other `box` fields are that package's settings, validated by its exported schema. `docker`: `image` (required), `socketPath` (default `/var/run/docker.sock`). `fake`: `image` (optional). Namespaces on the same type and socket share one runtime.
+- `box.type` picks the box package; the other `box` fields are that package's settings, validated by its exported schema. `docker`: `image` (required), `socketPath` (default `/var/run/docker.sock`), `network` (Docker network mode, e.g. `host` when the bridge can't reach the service). `fake`: `image` (optional). Namespaces on the same type and socket share one runtime.
 - `defaultTtl` (default `P14D`): ISO 8601 duration or shorthand `7d`, `12h`, `30m`, `45s`; used when a workspace is created without `ttl`.
 - `labels` (default `{}`).
 
-The file is validated with zod at startup; any error stops the server with a message listing each problem. Without the file, the server runs one `default` namespace on Docker `alpine:3` (or the fake box with `WORKSPACES_BOX=fake`).
+The file is validated with zod at startup; any error stops the server with a message listing each problem. Without the file, the server runs one `default` namespace on Docker `workspaces/default:dev` (or the fake box with `WORKSPACES_BOX=fake`).
 
 Creating a workspace in an undeclared namespace returns `404`. Each workspace stores the box settings it was created with, so delete uses the right runtime even after config changes. Workspaces of a namespace removed from config stay in the store and can still be read, updated and deleted by key, but not listed or created.
 

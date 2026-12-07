@@ -9,6 +9,7 @@ import type {
 } from "@workspaces/contract";
 import type { Ctx } from "./ctx.js";
 import { durationMs } from "./duration.js";
+import { newBoxToken } from "./messages.js";
 import type { NamespaceDef } from "./namespaces.js";
 import { err, ok, type Result } from "./result.js";
 import type { Store, StoredWorkspace } from "./store.js";
@@ -19,9 +20,11 @@ export type WorkspacesDeps = {
   defs: ReadonlyMap<string, NamespaceDef>;
   /** The runtime that creates and destroys boxes with these settings. */
   runtimeFor: (box: BoxSettings) => BoxRuntime;
+  /** Extra env for every box (e.g. `WORKSPACES_URL`). */
+  boxEnv: Record<string, string>;
 };
 
-const wire = ({ boxRef: _b, box: _x, ...rest }: StoredWorkspace): Workspace => rest;
+const wire = ({ boxRef: _b, box: _x, tokenHash: _h, ...rest }: StoredWorkspace): Workspace => rest;
 
 const summary = ({
   image: _i,
@@ -29,6 +32,7 @@ const summary = ({
   error: _e,
   boxRef: _b,
   box: _x,
+  tokenHash: _h,
   ...rest
 }: StoredWorkspace): WorkspaceSummary => rest;
 
@@ -46,7 +50,7 @@ const parseLabels = (pairs: string[] = []) =>
 const expiresAt = (lastActiveAt: string, ttl: string) =>
   new Date(Date.parse(lastActiveAt) + durationMs(ttl)).toISOString();
 
-export const createWorkspaces = ({ store, now, defs, runtimeFor }: WorkspacesDeps) => ({
+export const createWorkspaces = ({ store, now, defs, runtimeFor, boxEnv }: WorkspacesDeps) => ({
   async create(
     _ctx: Ctx,
     namespace: string,
@@ -74,6 +78,7 @@ export const createWorkspaces = ({ store, now, defs, runtimeFor }: WorkspacesDep
       expiresAt: expiresAt(createdAt, ttl),
     };
     const box = def.box;
+    const { token, hash } = newBoxToken();
     let runtime: BoxRuntime;
     let boxRef: string;
     try {
@@ -82,6 +87,11 @@ export const createWorkspaces = ({ store, now, defs, runtimeFor }: WorkspacesDep
         namespace,
         key,
         image: workspace.image,
+        env: {
+          ...boxEnv,
+          WORKSPACES_TOKEN: token,
+          WORKSPACES_WORKSPACE: `${namespace}/${key}`,
+        },
       });
     } catch (e) {
       return err("Unavailable", `Box could not be created: ${(e as Error).message}`);
@@ -91,6 +101,7 @@ export const createWorkspaces = ({ store, now, defs, runtimeFor }: WorkspacesDep
         ...workspace,
         boxRef,
         box,
+        tokenHash: hash,
       }))
     ) {
       await runtime.destroy(boxRef).catch(() => undefined);
@@ -170,6 +181,7 @@ export const createWorkspaces = ({ store, now, defs, runtimeFor }: WorkspacesDep
     } catch (e) {
       return err("Unavailable", `Box could not be destroyed: ${(e as Error).message}`);
     }
+    await store.messages.deleteAll(namespace, key);
     await store.workspaces.delete(namespace, key, existing.etag);
     return ok(undefined);
   },

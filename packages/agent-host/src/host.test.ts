@@ -1,0 +1,209 @@
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import type { AddressInfo } from "node:net";
+import { join } from "node:path";
+import type { Message } from "@workspaces/contract";
+import { afterEach, describe, expect, it } from "vitest";
+import { createAgentHost, sessionIdFor } from "./host.js";
+
+type Call = {
+  method: string;
+  url: string;
+  auth: string | undefined;
+  body: string;
+};
+
+/** A fake Workspaces Service: replies from `script` in order, then 204. */
+const fakeService = async (
+  script: ((req: IncomingMessage, res: ServerResponse, body: string) => void)[],
+) => {
+  const calls: Call[] = [];
+  const server = createServer((req, res) => {
+    let body = "";
+    req.on("data", (c) => {
+      body += c;
+    });
+    req.on("end", () => {
+      calls.push({
+        method: req.method ?? "",
+        url: req.url ?? "",
+        auth: req.headers.authorization,
+        body,
+      });
+      const handler = script.shift();
+      if (handler) {
+        handler(req, res, body);
+      } else {
+        res.writeHead(204).end();
+      }
+    });
+  });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  return {
+    calls,
+    url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+    close: () => new Promise((r) => server.close(r)),
+  };
+};
+
+const message = (text: string): Message => ({
+  id: "m1",
+  text,
+  status: "running",
+  createdAt: new Date(0).toISOString(),
+});
+const json = (body: unknown) => (_req: IncomingMessage, res: ServerResponse) =>
+  res
+    .writeHead(200, {
+      "content-type": "application/json",
+    })
+    .end(JSON.stringify(body));
+
+const scratch = join(import.meta.dirname, "../node_modules/.scratch");
+mkdirSync(scratch, {
+  recursive: true,
+});
+const tempDir = (prefix: string) => mkdtempSync(join(scratch, prefix));
+
+const cleanups: (() => unknown)[] = [];
+afterEach(async () => {
+  for (const c of cleanups.splice(0)) {
+    await c();
+  }
+});
+
+const setup = async (
+  script: Parameters<typeof fakeService>[0],
+  agentCmd: string | undefined,
+  extra: {
+    path?: string;
+  } = {},
+) => {
+  const svc = await fakeService(script);
+  const home = tempDir("home-");
+  cleanups.push(svc.close, () =>
+    rmSync(home, {
+      recursive: true,
+      force: true,
+    }),
+  );
+  if (extra.path) {
+    const old = process.env.PATH;
+    process.env.PATH = `${extra.path}:${old}`;
+    cleanups.push(() => {
+      process.env.PATH = old;
+    });
+  }
+  const host = createAgentHost({
+    url: svc.url,
+    token: "tok",
+    workspace: "ns/k1",
+    agentCmd,
+    copilotHome: home,
+    workDir: home,
+    waitSeconds: 1,
+    log: () => undefined,
+  });
+  return {
+    svc,
+    host,
+    home,
+  };
+};
+
+describe("agent host", () => {
+  it("claims a message, runs the agent and posts its stdout", async () => {
+    const { svc, host } = await setup(
+      [
+        json(message("hello")),
+        json({}),
+      ],
+      'echo "answer: $1"',
+    );
+    expect(await host.step()).toBe(true);
+    expect(svc.calls[0]).toMatchObject({
+      method: "GET",
+      url: "/internal/v1/namespaces/ns/workspaces/k1/messages/next?wait=1",
+      auth: "Bearer tok",
+    });
+    expect(svc.calls[1]).toMatchObject({
+      method: "POST",
+      url: "/internal/v1/namespaces/ns/workspaces/k1/messages/m1/result",
+    });
+    expect(JSON.parse(svc.calls[1]?.body ?? "")).toEqual({
+      answer: "answer: hello\n",
+    });
+  });
+
+  it("reports a non-zero exit as an error with the stderr tail", async () => {
+    const { svc, host } = await setup(
+      [
+        json(message("x")),
+        json({}),
+      ],
+      "echo boom >&2; exit 3",
+    );
+    await host.step();
+    expect(JSON.parse(svc.calls[1]?.body ?? "")).toEqual({
+      error: "exit 3: boom\n",
+    });
+  });
+
+  it("returns false when no message arrives", async () => {
+    const { host } = await setup([], "true");
+    expect(await host.step()).toBe(false);
+  });
+
+  it("retries after a server error", async () => {
+    const { svc, host } = await setup(
+      [
+        (_req, res) => res.writeHead(503).end(),
+        json(message("again")),
+        json({}),
+      ],
+      'echo "$1"',
+    );
+    expect(await host.step()).toBe(true);
+    expect(svc.calls.map((c) => c.method)).toEqual([
+      "GET",
+      "GET",
+      "POST",
+    ]);
+  });
+
+  it("starts the Copilot session on the first turn and resumes it later", async () => {
+    // A stand-in `copilot` that prints its arguments.
+    const bin = tempDir("bin-");
+    cleanups.push(() =>
+      rmSync(bin, {
+        recursive: true,
+        force: true,
+      }),
+    );
+    writeFileSync(join(bin, "copilot"), '#!/bin/sh\necho "$@"\n');
+    chmodSync(join(bin, "copilot"), 0o755);
+
+    const { svc, host, home } = await setup(
+      [
+        json(message("one")),
+        json({}),
+        json(message("two")),
+        json({}),
+      ],
+      undefined,
+      {
+        path: bin,
+      },
+    );
+    await host.step();
+    await host.step();
+    const id = sessionIdFor("ns/k1");
+    expect(JSON.parse(svc.calls[1]?.body ?? "").answer).toBe(
+      `-p one --allow-all --no-ask-user --no-auto-update --silent --session-id ${id}\n`,
+    );
+    expect(JSON.parse(svc.calls[3]?.body ?? "").answer).toBe(
+      `-p two --allow-all --no-ask-user --no-auto-update --silent --resume=${id}\n`,
+    );
+    expect(readFileSync(join(home, "workspaces-session-started"), "utf8")).toBe(id);
+  });
+});

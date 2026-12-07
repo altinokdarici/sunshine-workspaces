@@ -9,11 +9,14 @@ export const DockerBoxSettings = z.strictObject({
   type: z.literal("docker"),
   image: z.string().min(1),
   socketPath: z.string().min(1).optional(),
+  /** Docker network mode, e.g. "host" when boxes can't reach the service over the bridge. */
+  network: z.string().min(1).optional(),
 });
 export type DockerBoxSettings = z.infer<typeof DockerBoxSettings>;
 
 export type DockerRuntimeOptions = {
   socketPath?: string;
+  network?: string | undefined;
 };
 
 const MANAGED = "workspaces.managed";
@@ -48,6 +51,7 @@ export const demux = (
 
 export const createDockerRuntime = ({
   socketPath = DEFAULT_SOCKET_PATH,
+  network,
 }: DockerRuntimeOptions = {}): BoxRuntime => {
   const call = (method: string, path: string, body?: unknown): Promise<Response> =>
     new Promise((resolve, reject) => {
@@ -146,11 +150,24 @@ export const createDockerRuntime = ({
       Id: string;
     }>("POST", "/containers/create", {
       Image: image,
-      Entrypoint: [],
-      Cmd: [
-        "sleep",
-        "infinity",
-      ],
+      // The image's own command runs; an open stdin keeps shell-only images (e.g. alpine) alive.
+      OpenStdin: true,
+      Env: Object.entries(spec.env ?? {}).map(([name, value]) => `${name}=${value}`),
+      HostConfig:
+        network === "host"
+          ? {
+              NetworkMode: network,
+            }
+          : {
+              ...(network
+                ? {
+                    NetworkMode: network,
+                  }
+                : {}),
+              ExtraHosts: [
+                "host.docker.internal:host-gateway",
+              ],
+            },
       Labels: {
         [MANAGED]: "true",
         "workspaces.namespace": spec.namespace,

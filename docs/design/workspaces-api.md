@@ -175,58 +175,41 @@ can't be destroyed the workspace is kept and the call returns `503`.
 Planned: asynchronous delete that returns `202` and keeps the workspace
 visible as `deleting` until its box and inbox are gone.
 
-### Messages (planned)
+### Messages
 
-Not implemented yet; the shape below is the plan.
+A workspace has an ordered inbox. The agent host in its box claims messages one
+at a time and reports the answer.
 
 #### `POST /workspaces/{key}/messages`
 
-Append a message to the inbox and wake the box if needed. A repeated
-`idempotencyKey` returns the original `id`.
-
 ```ts
 // Request
-{
-  prompt: string;
-  payload?: unknown;         // opaque JSON, passed through to the agent
-  idempotencyKey?: string;
-}
+{ text: string }
 
-// Response: 202
-{ id: string }
+// Response: 201
+{ id: string; text: string; status: "queued"; createdAt: string }
 ```
 
 #### `GET /workspaces/{key}/messages`
 
 ```ts
-// Query
-{ cursor?: string; limit?: number }
-
-// Response: 200, in delivery order
+// Response: 200, in creation order
 {
   items: {
     id: string;
-    prompt: string;
-    status: "queued" | "delivered" | "completed" | "failed";
+    text: string;
+    status: "queued" | "running" | "done" | "failed";
+    answer?: string;      // when done
+    error?: string;       // when failed
     createdAt: string;
+    startedAt?: string;
+    finishedAt?: string;
   }[];
-  nextCursor?: string;
 }
 ```
 
-#### `GET /workspaces/{key}/messages/{id}`
-
-```ts
-// Response: 200, or 404
-{
-  id: string;
-  idempotencyKey?: string;
-  prompt: string;
-  payload?: unknown;
-  status: "queued" | "delivered" | "completed" | "failed";
-  createdAt: string;
-}
-```
+Deleting a workspace deletes its messages. Planned: `payload`,
+`idempotencyKey`, paging and waking hibernated boxes.
 
 ### Usage (planned)
 

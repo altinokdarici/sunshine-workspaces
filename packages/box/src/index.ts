@@ -2,6 +2,8 @@ export type BoxSpec = {
   namespace: string;
   key: string;
   image: string;
+  /** Environment variables set in the box's main process. */
+  env?: Record<string, string>;
 };
 
 /** Opaque, runtime-specific handle (e.g. a container id). */

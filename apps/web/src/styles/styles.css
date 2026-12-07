@@ -1088,3 +1088,74 @@ a.row:hover {
     transition: none;
   }
 }
+
+/* Messages */
+.messages {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s3);
+  margin-top: var(--s5);
+}
+
+.messages h2 {
+  margin: 0;
+  font-size: var(--text-13);
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.field textarea {
+  min-height: 72px;
+  padding: var(--s2) var(--s3);
+  border-radius: var(--r-md);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  font: inherit;
+  font-size: var(--text-13);
+  font-weight: 400;
+  color: var(--text);
+  resize: vertical;
+}
+
+.field textarea:where(:focus-visible) {
+  border-color: var(--focus);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--focus) 22%, transparent);
+}
+
+.message {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  padding: var(--s3) var(--s4);
+  border-bottom: 1px solid var(--border);
+}
+
+.message:last-child {
+  border-bottom: none;
+}
+
+.message-head {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+}
+
+.message-text {
+  font-weight: 600;
+  white-space: pre-wrap;
+}
+
+.message-answer {
+  margin: 0;
+  padding: var(--s2) var(--s3);
+  border-radius: var(--r-sm);
+  background: var(--sunken);
+  font-family: var(--font-mono);
+  font-size: var(--text-12);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.message-error {
+  color: var(--fail);
+}

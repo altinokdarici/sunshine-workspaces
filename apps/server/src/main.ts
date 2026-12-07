@@ -13,11 +13,33 @@ import { createCore, createStore, type NamespaceDef } from "@workspaces/core";
 import { type Backend, createMemoryStore } from "@workspaces/store";
 import { createSqliteStore } from "@workspaces/store-sqlite";
 import { Hono } from "hono";
-import { createApp } from "./app.js";
+import { createApp, createInternalApp } from "./app.js";
 import { parseConfig } from "./config.js";
 
 const port = Number(process.env.WORKSPACES_PORT ?? 8080);
 const hostname = process.env.WORKSPACES_HOST ?? "127.0.0.1";
+// Boxes call the internal API. Without WORKSPACES_INTERNAL_HOST it shares the public listener;
+// set it (e.g. to the docker0 address 172.17.0.1) when the public host isn't reachable from boxes.
+const internalHost = process.env.WORKSPACES_INTERNAL_HOST;
+const internalPort = Number(
+  process.env.WORKSPACES_INTERNAL_PORT ?? (internalHost ? port + 1 : port),
+);
+const internalUrl =
+  process.env.WORKSPACES_INTERNAL_URL ?? `http://host.docker.internal:${internalPort}`;
+
+const boxEnv: Record<string, string> = {
+  WORKSPACES_URL: internalUrl,
+};
+// Temporary: the box's Copilot CLI auth comes straight from the server env.
+for (const name of [
+  "COPILOT_GITHUB_TOKEN",
+  "WORKSPACES_AGENT_CMD",
+]) {
+  const value = process.env[name];
+  if (value) {
+    boxEnv[name] = value;
+  }
+}
 
 const loadNamespaces = (): NamespaceDef[] => {
   const path = process.env.WORKSPACES_CONFIG ?? "./workspaces.config.json";
@@ -33,7 +55,7 @@ const loadNamespaces = (): NamespaceDef[] => {
                 }
               : {
                   type: "docker",
-                  image: "alpine:3",
+                  image: "workspaces/default:dev",
                 },
         },
       },
@@ -60,14 +82,16 @@ const namespaces = (() => {
 // One runtime per box type (and Docker socket), shared by every namespace using it.
 const runtimes = new Map<string, BoxRuntime>();
 const runtimeFor = (box: BoxSettings): BoxRuntime => {
-  const socketPath =
-    box.type === "docker" ? (DockerBoxSettings.parse(box).socketPath ?? DEFAULT_SOCKET_PATH) : "";
-  const id = `${box.type}:${socketPath}`;
+  const docker = box.type === "docker" ? DockerBoxSettings.parse(box) : undefined;
+  const socketPath = docker?.socketPath ?? DEFAULT_SOCKET_PATH;
+  const network = docker?.network;
+  const id = `${box.type}:${socketPath}:${network ?? ""}`;
   let runtime = runtimes.get(id);
   if (!runtime) {
     if (box.type === "docker") {
       runtime = createDockerRuntime({
         socketPath,
+        network,
       });
     } else if (box.type === "fake") {
       runtime = createFakeRuntime();
@@ -102,15 +126,21 @@ const core = createCore({
   namespaces,
   runtimeFor,
   store: createStore(openBackend()),
+  boxEnv,
 });
 
 const webRoot =
   process.env.WORKSPACES_WEB_ROOT ??
   fileURLToPath(new URL("../../web/dist/public", import.meta.url));
 
-const app = new Hono()
-  .route("/", createApp(core))
-  .use("*", async (c, next) => (c.req.path.startsWith("/api/") ? c.notFound() : next()))
+const app = new Hono().route("/", createApp(core));
+if (!internalHost) {
+  app.route("/", createInternalApp(core));
+}
+app
+  .use("*", async (c, next) =>
+    c.req.path.startsWith("/api/") || c.req.path.startsWith("/internal/") ? c.notFound() : next(),
+  )
   .use(
     "*",
     serveStatic({
@@ -135,3 +165,17 @@ serve(
     console.log(`workspaces listening on http://${info.address}:${info.port}`);
   },
 );
+
+if (internalHost) {
+  serve(
+    {
+      fetch: createInternalApp(core).fetch,
+      port: internalPort,
+      hostname: internalHost,
+    },
+    (info) => {
+      console.log(`internal API listening on http://${info.address}:${info.port}`);
+    },
+  );
+}
+console.log(`boxes reach the internal API at ${internalUrl}`);
