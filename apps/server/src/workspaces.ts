@@ -58,7 +58,7 @@ export const workspaceRoutes = (core: Core) => {
 
   app.delete("/namespaces/:ns/workspaces/:key", async (c) => {
     const result = await core.workspaces.delete(ctxOf(c), c.req.param("ns"), c.req.param("key"));
-    return result.ok ? c.json(result.value, 202) : coreError(c, result.error);
+    return result.ok ? c.body(null, 204) : coreError(c, result.error);
   });
 
   return app;

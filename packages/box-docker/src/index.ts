@@ -1,5 +1,16 @@
 import { request } from "node:http";
 import type { BoxRef, BoxRuntime, BoxSpec, ExecResult } from "@workspaces/box";
+import { z } from "zod";
+
+export const DEFAULT_SOCKET_PATH = "/var/run/docker.sock";
+
+/** Config settings for a Docker box. */
+export const DockerBoxSettings = z.strictObject({
+  type: z.literal("docker"),
+  image: z.string().min(1),
+  socketPath: z.string().min(1).optional(),
+});
+export type DockerBoxSettings = z.infer<typeof DockerBoxSettings>;
 
 export type DockerRuntimeOptions = {
   socketPath?: string;
@@ -36,7 +47,7 @@ export const demux = (
 };
 
 export const createDockerRuntime = ({
-  socketPath = "/var/run/docker.sock",
+  socketPath = DEFAULT_SOCKET_PATH,
 }: DockerRuntimeOptions = {}): BoxRuntime => {
   const call = (method: string, path: string, body?: unknown): Promise<Response> =>
     new Promise((resolve, reject) => {

@@ -1,7 +1,9 @@
 # @workspaces/box
 
-The box runtime interface: `BoxRuntime` (`create`, `exec`, `destroy`), `BoxSpec`, `BoxRef` and `ExecResult`. Core creates a box for each workspace and destroys it on delete through this interface, without knowing which runtime backs it. Also ships `createFakeRuntime()`, an in-memory runtime used by core by default and in tests.
+The box runtime interface: `BoxRuntime` (`create`, `exec`, `destroy`), `BoxSpec`, `BoxRef` and `ExecResult`. Core creates a box for each workspace and destroys it on delete through this interface, without knowing which runtime backs it. Also defines `BoxSettings` (a box's config: `type`, `image` and type-specific settings) and ships the `fake` box type: `createFakeRuntime()`, an in-memory runtime used by core by default and in tests, and its `FakeBoxSettings` zod schema.
+
+Each box type lives in its own package that exports a runtime factory and a zod schema for its settings with a literal `type` (e.g. `@workspaces/box-docker`). The server composes these schemas to validate namespace config.
 
 ## Boundaries
 
-Types and the fake only. No I/O, no runtime-specific code (Docker, cloud sandboxes, …), no dependency on other workspace packages.
+Types, the fake and its settings schema only. No I/O, no runtime-specific code (Docker, cloud sandboxes, …), no dependency on other workspace packages.

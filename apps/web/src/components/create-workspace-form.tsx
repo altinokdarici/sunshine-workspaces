@@ -20,11 +20,6 @@ export const CreateWorkspaceForm = ({ ns, onClose }: { ns: string; onClose: () =
     setBusy(true);
     try {
       const created = await api.createWorkspace(ns, get("key"), {
-        ...(get("image")
-          ? {
-              image: get("image"),
-            }
-          : {}),
         ...(get("ttl")
           ? {
               ttl: get("ttl"),
@@ -56,10 +51,7 @@ export const CreateWorkspaceForm = ({ ns, onClose }: { ns: string; onClose: () =
             autoFocus
           />
         </Field>
-        <Field label="Image" hint="Blank uses the server default">
-          <input name="image" placeholder="default" />
-        </Field>
-        <Field label="TTL" hint="ISO 8601, e.g. P14D or PT12H">
+        <Field label="TTL" hint="ISO 8601, e.g. P14D or PT12H. Blank uses the namespace default">
           <input name="ttl" placeholder="P14D" />
         </Field>
         <Field label="Labels" hint="name=value, comma separated">

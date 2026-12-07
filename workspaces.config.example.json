@@ -1,0 +1,20 @@
+{
+  "namespaces": {
+    "github": {
+      "box": {
+        "type": "docker",
+        "image": "alpine:3"
+      },
+      "defaultTtl": "7d",
+      "labels": {
+        "team": "platform"
+      }
+    },
+    "dev": {
+      "box": {
+        "type": "fake"
+      },
+      "defaultTtl": "PT12H"
+    }
+  }
+}

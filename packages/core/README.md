@@ -2,9 +2,11 @@
 
 The Workspaces Service logic: namespaces, workspaces, messages, box lifecycle and storage. Transport-agnostic: functions take `ctx` and return a `Result` with typed errors.
 
-Each workspace owns a box, created and destroyed through the injected `BoxRuntime` (`@workspaces/box`; defaults to the in-memory fake).
+Namespaces are passed in as `NamespaceDef`s (`createCore({ namespaces })`) and are read-only; there is no namespace storage. Each defines its box settings, `defaultTtl` and labels.
 
-Namespaces and workspaces persist through `createStore(backend)` over a `@workspaces/store` `Backend` (defaults to the in-memory backend). Updates and deletes are conditional on the etag read, so concurrent writers get `Conflict` instead of lost updates. Partitions: `namespaces` (key = name) and `workspaces/<namespace>` (key = workspace key).
+Each workspace owns a box, created and destroyed through the `BoxRuntime` returned by the injected `runtimeFor(boxSettings)` (defaults to one in-memory fake). The workspace record stores the box settings used at creation, and delete uses those.
+
+Workspaces persist through `createStore(backend)` over a `@workspaces/store` `Backend` (defaults to the in-memory backend). Updates and deletes are conditional on the etag read, so concurrent writers get `Conflict` instead of lost updates. Partition: `workspaces/<namespace>` (key = workspace key).
 
 ## Boundaries
 

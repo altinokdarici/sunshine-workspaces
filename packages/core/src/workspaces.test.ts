@@ -1,17 +1,30 @@
 import { createFakeRuntime } from "@workspaces/box";
+import { createMemoryStore } from "@workspaces/store";
 import { describe, expect, it } from "vitest";
-import { createCore } from "./index.js";
+import { createCore, createStore, type NamespaceDef } from "./index.js";
 
 const ctx = {
   requestId: "test",
 };
-const setup = async () => {
-  const core = createCore({
+const ns = (name: string, extra: Partial<NamespaceDef> = {}): NamespaceDef => ({
+  name,
+  labels: {},
+  defaultTtl: "P14D",
+  box: {
+    type: "fake",
+    image: "img:1",
+  },
+  ...extra,
+});
+const namespaces = [
+  ns("team-a"),
+  ns("team-b"),
+];
+const setup = async () =>
+  createCore({
     now: () => new Date("2026-01-01T00:00:00Z"),
+    namespaces,
   });
-  await core.namespaces.create(ctx, "team-a", {});
-  return core;
-};
 
 describe("workspaces.create", () => {
   it("creates a ready workspace with defaults", async () => {
@@ -22,7 +35,7 @@ describe("workspaces.create", () => {
       value: {
         key: "gh:1:pr:42",
         state: "ready",
-        image: "default",
+        image: "img:1",
         ttl: "P14D",
         labels: {},
         pendingMessages: 0,
@@ -41,7 +54,23 @@ describe("workspaces.create", () => {
     expect(result.ok && result.value.expiresAt).toBe("2026-01-02T02:30:00.000Z");
   });
 
-  it("returns NotFound for an unknown namespace", async () => {
+  it("uses the namespace defaultTtl when ttl is omitted", async () => {
+    const core = createCore({
+      now: () => new Date("2026-01-01T00:00:00Z"),
+      namespaces: [
+        ns("short", {
+          defaultTtl: "PT1H",
+        }),
+      ],
+    });
+    const result = await core.workspaces.create(ctx, "short", "w", {});
+    expect(result.ok && result.value).toMatchObject({
+      ttl: "PT1H",
+      expiresAt: "2026-01-01T01:00:00.000Z",
+    });
+  });
+
+  it("returns NotFound for an undeclared namespace", async () => {
     const core = await setup();
     const result = await core.workspaces.create(ctx, "missing", "w", {});
     expect(result).toMatchObject({
@@ -66,7 +95,6 @@ describe("workspaces.create", () => {
 
   it("keeps the same key separate across namespaces", async () => {
     const core = await setup();
-    await core.namespaces.create(ctx, "team-b", {});
     await core.workspaces.create(ctx, "team-a", "w", {});
     const result = await core.workspaces.create(ctx, "team-b", "w", {});
     expect(result.ok).toBe(true);
@@ -158,7 +186,6 @@ describe("workspaces.list", () => {
 
   it("only lists the namespace's own workspaces", async () => {
     const core = await setup();
-    await core.namespaces.create(ctx, "team-b", {});
     await core.workspaces.create(ctx, "team-b", "w", {});
     const result = await core.workspaces.list(ctx, "team-a", {
       limit: 50,
@@ -244,10 +271,7 @@ describe("workspaces.delete", () => {
     await core.workspaces.create(ctx, "team-a", "w", {});
     expect(await core.workspaces.delete(ctx, "team-a", "w")).toEqual({
       ok: true,
-      value: {
-        key: "w",
-        state: "deleting",
-      },
+      value: undefined,
     });
     expect((await core.workspaces.get(ctx, "team-a", "w")).ok).toBe(false);
   });
@@ -259,23 +283,40 @@ describe("workspaces.delete", () => {
   });
 });
 
-describe("namespace workspaceCount", () => {
-  it("counts workspaces and blocks deleting a non-empty namespace", async () => {
+describe("namespaces", () => {
+  it("lists declared namespaces with workspace counts", async () => {
     const core = await setup();
     await core.workspaces.create(ctx, "team-a", "w", {});
-    const ns = await core.namespaces.get(ctx, "team-a");
-    expect(ns.ok && ns.value.workspaceCount).toBe(1);
-    const result = await core.namespaces.delete(ctx, "team-a");
-    expect(result.ok || result.error.kind).toBe("Conflict");
+    const list = await core.namespaces.list(ctx, {
+      limit: 1,
+    });
+    expect(list).toEqual({
+      ok: true,
+      value: {
+        items: [
+          {
+            name: "team-a",
+            labels: {},
+            defaultTtl: "P14D",
+            box: {
+              type: "fake",
+            },
+            workspaceCount: 1,
+          },
+        ],
+        nextCursor: "team-a",
+      },
+    });
+    expect((await core.namespaces.get(ctx, "missing")).ok).toBe(false);
   });
 });
 
 describe("workspace boxes", () => {
   const boxSetup = async (box = createFakeRuntime()) => {
     const core = createCore({
-      box,
+      namespaces,
+      runtimeFor: () => box,
     });
-    await core.namespaces.create(ctx, "team-a", {});
     return {
       core,
       box,
@@ -284,9 +325,7 @@ describe("workspace boxes", () => {
 
   it("creates a box on create and destroys it on delete", async () => {
     const { core, box } = await boxSetup();
-    await core.workspaces.create(ctx, "team-a", "w", {
-      image: "node:24",
-    });
+    await core.workspaces.create(ctx, "team-a", "w", {});
     expect(
       [
         ...box.boxes.values(),
@@ -295,7 +334,7 @@ describe("workspace boxes", () => {
       {
         namespace: "team-a",
         key: "w",
-        image: "node:24",
+        image: "img:1",
       },
     ]);
     const got = await core.workspaces.get(ctx, "team-a", "w");
@@ -316,5 +355,40 @@ describe("workspace boxes", () => {
     const result = await core.workspaces.create(ctx, "team-a", "w", {});
     expect(!result.ok && result.error.kind).toBe("Unavailable");
     expect((await core.workspaces.get(ctx, "team-a", "w")).ok).toBe(false);
+  });
+
+  it("destroys with the box settings stored at creation, even after config changes", async () => {
+    const store = createStore(createMemoryStore());
+    const box = createFakeRuntime();
+    const before = createCore({
+      store,
+      namespaces,
+      runtimeFor: () => box,
+    });
+    await before.workspaces.create(ctx, "team-a", "w", {});
+    const seen: unknown[] = [];
+    const after = createCore({
+      store,
+      namespaces: [
+        ns("team-a", {
+          box: {
+            type: "other",
+            image: "img:2",
+          },
+        }),
+      ],
+      runtimeFor: (settings) => {
+        seen.push(settings);
+        return box;
+      },
+    });
+    expect((await after.workspaces.delete(ctx, "team-a", "w")).ok).toBe(true);
+    expect(seen).toEqual([
+      {
+        type: "fake",
+        image: "img:1",
+      },
+    ]);
+    expect(box.boxes.size).toBe(0);
   });
 });

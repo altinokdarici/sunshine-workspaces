@@ -1,4 +1,12 @@
+import { z } from "zod";
 import type { BoxRef, BoxRuntime, BoxSpec, ExecResult } from "./index.js";
+
+/** Config settings for the in-memory fake box (tests and dev). */
+export const FakeBoxSettings = z.strictObject({
+  type: z.literal("fake"),
+  image: z.string().min(1).default("fake"),
+});
+export type FakeBoxSettings = z.infer<typeof FakeBoxSettings>;
 
 type FakeBox = {
   spec: BoxSpec;

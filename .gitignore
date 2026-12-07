@@ -4,3 +4,4 @@ dist/
 *.db
 .env
 data/
+workspaces.config.json

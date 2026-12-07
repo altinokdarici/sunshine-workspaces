@@ -239,6 +239,9 @@ importers:
       hono:
         specifier: ^4.13.23
         version: 4.13.23
+      zod:
+        specifier: 'catalog:'
+        version: 4.6.7
     devDependencies:
       '@types/node':
         specifier: 'catalog:'
@@ -292,6 +295,10 @@ importers:
         version: 7.0.2
 
   packages/box:
+    dependencies:
+      zod:
+        specifier: 'catalog:'
+        version: 4.6.7
     devDependencies:
       '@types/node':
         specifier: 'catalog:'
@@ -305,6 +312,9 @@ importers:
       '@workspaces/box':
         specifier: workspace:*
         version: link:../box
+      zod:
+        specifier: 'catalog:'
+        version: 4.6.7
     devDependencies:
       '@types/node':
         specifier: 'catalog:'

@@ -1,4 +1,4 @@
-import type { BoxRuntime } from "@workspaces/box";
+import type { BoxRuntime, BoxSettings } from "@workspaces/box";
 import type {
   CreateWorkspace,
   UpdateWorkspace,
@@ -9,27 +9,26 @@ import type {
 } from "@workspaces/contract";
 import type { Ctx } from "./ctx.js";
 import { durationMs } from "./duration.js";
+import type { NamespaceDef } from "./namespaces.js";
 import { err, ok, type Result } from "./result.js";
 import type { Store, StoredWorkspace } from "./store.js";
 
 export type WorkspacesDeps = {
   store: Store;
   now: () => Date;
-  box: BoxRuntime;
+  defs: ReadonlyMap<string, NamespaceDef>;
+  /** The runtime that creates and destroys boxes with these settings. */
+  runtimeFor: (box: BoxSettings) => BoxRuntime;
 };
 
-const defaults = {
-  image: "default",
-  ttl: "P14D",
-};
-
-const wire = ({ boxRef: _b, ...rest }: StoredWorkspace): Workspace => rest;
+const wire = ({ boxRef: _b, box: _x, ...rest }: StoredWorkspace): Workspace => rest;
 
 const summary = ({
   image: _i,
   ttl: _t,
   error: _e,
   boxRef: _b,
+  box: _x,
   ...rest
 }: StoredWorkspace): WorkspaceSummary => rest;
 
@@ -47,25 +46,26 @@ const parseLabels = (pairs: string[] = []) =>
 const expiresAt = (lastActiveAt: string, ttl: string) =>
   new Date(Date.parse(lastActiveAt) + durationMs(ttl)).toISOString();
 
-export const createWorkspaces = ({ store, now, box }: WorkspacesDeps) => ({
+export const createWorkspaces = ({ store, now, defs, runtimeFor }: WorkspacesDeps) => ({
   async create(
     _ctx: Ctx,
     namespace: string,
     key: string,
     input: CreateWorkspace,
   ): Promise<Result<Workspace>> {
-    if (!(await store.namespaces.get(namespace))) {
+    const def = defs.get(namespace);
+    if (!def) {
       return err("NotFound", `Namespace '${namespace}' not found`);
     }
     if (await store.workspaces.get(namespace, key)) {
       return err("Conflict", `Workspace '${key}' already exists`);
     }
     const createdAt = now().toISOString();
-    const ttl = input.ttl ?? defaults.ttl;
+    const ttl = input.ttl ?? def.defaultTtl;
     const workspace: Workspace = {
       key,
       state: "ready",
-      image: input.image ?? defaults.image,
+      image: def.box.image,
       ttl,
       labels: input.labels ?? {},
       pendingMessages: 0,
@@ -73,9 +73,12 @@ export const createWorkspaces = ({ store, now, box }: WorkspacesDeps) => ({
       lastActiveAt: createdAt,
       expiresAt: expiresAt(createdAt, ttl),
     };
+    const box = def.box;
+    let runtime: BoxRuntime;
     let boxRef: string;
     try {
-      boxRef = await box.create({
+      runtime = runtimeFor(box);
+      boxRef = await runtime.create({
         namespace,
         key,
         image: workspace.image,
@@ -87,9 +90,10 @@ export const createWorkspaces = ({ store, now, box }: WorkspacesDeps) => ({
       !(await store.workspaces.create(namespace, {
         ...workspace,
         boxRef,
+        box,
       }))
     ) {
-      await box.destroy(boxRef).catch(() => undefined);
+      await runtime.destroy(boxRef).catch(() => undefined);
       return err("Conflict", `Workspace '${key}' already exists`);
     }
     return ok(workspace);
@@ -105,7 +109,7 @@ export const createWorkspaces = ({ store, now, box }: WorkspacesDeps) => ({
     namespace: string,
     { state, prefix, label, cursor, limit }: WorkspaceListQuery,
   ): Promise<Result<WorkspaceList>> {
-    if (!(await store.namespaces.get(namespace))) {
+    if (!defs.has(namespace)) {
       return err("NotFound", `Namespace '${namespace}' not found`);
     }
     const page = await store.workspaces.list(namespace, {
@@ -152,29 +156,21 @@ export const createWorkspaces = ({ store, now, box }: WorkspacesDeps) => ({
     return ok(wire(workspace));
   },
 
-  async delete(
-    _ctx: Ctx,
-    namespace: string,
-    key: string,
-  ): Promise<
-    Result<{
-      key: string;
-      state: "deleting";
-    }>
-  > {
+  async delete(_ctx: Ctx, namespace: string, key: string): Promise<Result<void>> {
     const existing = await store.workspaces.get(namespace, key);
     if (!existing) {
       return err("NotFound", `Workspace '${key}' not found`);
     }
+    const box = existing.value.box ?? defs.get(namespace)?.box;
+    if (!box) {
+      return err("Unavailable", `No box settings for workspace '${key}'`);
+    }
     try {
-      await box.destroy(existing.value.boxRef);
+      await runtimeFor(box).destroy(existing.value.boxRef);
     } catch (e) {
       return err("Unavailable", `Box could not be destroyed: ${(e as Error).message}`);
     }
     await store.workspaces.delete(namespace, key, existing.etag);
-    return ok({
-      key,
-      state: "deleting",
-    });
+    return ok(undefined);
   },
 });

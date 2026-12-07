@@ -10,32 +10,37 @@ How the Workspaces Service is built inside. For the components around it, see
 
 - **Transports** are thin adapters. Each one turns a request into a `ctx` and
   a core call, then maps the result back.
-  - **HTTP `/api/v1`**: routes, problem+json errors, the OpenAPI spec. It also
-    serves the Web UI.
-  - **MCP**: each tool calls the core directly.
+  - **HTTP `/api/v1`**: routes and problem+json errors (OpenAPI spec
+    generation is planned). It also serves the Web UI.
+  - **MCP** (planned): each tool calls the core directly.
   - **Later**: gRPC, or in-process calls for tests and the single executable.
 - **Core API**: plain TypeScript functions such as
   `createWorkspace(ctx, key, input)` and `postMessage(ctx, key, msg)`. They
   validate input with zod, scope everything to `ctx.namespace` and return
   typed errors (`NotFound`, `Conflict`, …). The core knows nothing about HTTP.
-- **Domain**: Namespaces, Workspaces and the per-workspace Inbox.
-- **Runtime**:
+- **Domain**: Namespaces (declared in config, read-only), Workspaces and
+  the per-workspace Inbox (planned).
+- **Runtime** (Orchestrator, Reaper and Agent channel are planned):
   - **Orchestrator**: one loop per workspace with a single owner (a lease):
     wake the box, deliver the message, collect the output, and hibernate when
     idle.
   - **Reaper**: a periodic sweep. It expires TTLs, hibernates boxes left
     idle, deletes orphaned boxes and retries workspaces stuck in a
     transition.
-  - **Box Manager**: creates, rehydrates, hibernates and deletes boxes. One
-    built-in backend for now, behind an interface.
+  - **Box runtimes**: today `create`, `exec` and `destroy` through the
+    `BoxRuntime` interface, one runtime per box type (Docker, fake), picked by
+    the box settings stored on each workspace. Rehydrate and hibernate are
+    planned.
   - **Agent channel**: talks to the Agent Host inside the box.
 - **Store interface**: records, inbox and leases. Core maps records onto a
   small key-value `Backend` (`@workspaces/store`): `get`, atomic
   single-partition `batch` of puts/deletes with etag preconditions
-  (`StoreConflict` on failure), and ordered prefix `list`. SQLite locally
-  (`@workspaces/store-sqlite`); Cosmos DB or Postgres when hosted. Every
-  backend must pass the shared contract suite.
-- **Telemetry**: OpenTelemetry traces, metrics and logs.
+  (`StoreConflict` on failure), and ordered prefix `list`. SQLite
+  (`@workspaces/store-sqlite`) and in-memory backends are implemented; hosted
+  backends (e.g. Postgres, Cosmos DB) are future work. Every backend must pass
+  the shared contract suite. Only workspaces are stored; namespaces come from
+  config.
+- **Telemetry** (planned): OpenTelemetry traces, metrics and logs.
 
 ## Call context
 
@@ -43,7 +48,6 @@ Each transport builds a `ctx` per request and passes it into every core call:
 
 ```ts
 type Ctx = {
-  namespace: string;      // from the route or MCP argument
   requestId: string;      // tracing and logs
   signal?: AbortSignal;   // cancel when the client disconnects
 };
@@ -54,16 +58,14 @@ There is no auth for now. When auth is added, a `principal` field joins
 
 ## Composition
 
-`main.ts` is the only place that reads config. It builds everything once per
-process and passes each part only what it needs:
+`apps/server/src/main.ts` is the only place that reads config and env. It
+builds everything once per process and passes each part only what it needs:
 
 ```ts
-const config = loadConfig();                 // defaults < file < env < flags
-const store  = await createStore(config.db);  // URL scheme picks the adapter
-const boxes  = createBoxManager();
-const core   = createCore({ store, boxes, defaults: config.defaults });
-startHttp(core, config.http);
-startMcp(core);
+const namespaces = loadNamespaces();            // WORKSPACES_CONFIG, validated with zod
+const runtimeFor = (box) => ...;                // one runtime per box type (and Docker socket)
+const core = createCore({ namespaces, runtimeFor, store: createStore(openBackend()) });
+serve(createApp(core));
 ```
 
 - `core` is created once per process and shared by all requests. Only `ctx`
@@ -75,20 +77,32 @@ startMcp(core);
 
 ## Configuration
 
-One zod schema, validated once at startup. Every field has a default, so a
-local run needs no config.
+Namespaces are declared in a JSON file (`WORKSPACES_CONFIG`, default
+`./workspaces.config.json`; see `workspaces.config.example.json`), validated
+once at startup; the server refuses to start on any error.
 
-```ts
-const Config = z.object({
-  db:        z.string().default("sqlite:./workspaces.db"),  // sqlite: | postgres:// | cosmos://
-  http:      z.object({ port: z.number().default(7070), host: z.string().default("127.0.0.1") }).default({}),
-  defaults:  z.object({ ttl: z.string().default("7d"), idleHibernate: z.string().default("10m") }).default({}),
-  telemetry: z.object({ otlpEndpoint: z.string().optional() }).default({}),
-});
+```json
+{
+  "namespaces": {
+    "github": {
+      "box": { "type": "docker", "image": "alpine:3" },
+      "defaultTtl": "7d",
+      "labels": { "team": "x" }
+    }
+  }
+}
 ```
 
-Sources, later wins: defaults, an optional `workspaces.config.json`,
-environment variables (`WORKSPACES_DB`, …), CLI flags. With no auth, the
-default host `127.0.0.1` keeps the service local to the machine.
+- `box.type` selects a box package; the rest of `box` is that package's
+  settings, validated by the schema it exports (`docker`: `image`, optional
+  `socketPath`; `fake`: optional `image`). There are no separate provider or
+  image sections.
+- `defaultTtl` (ISO 8601 or shorthand like `7d`, `12h`; default `P14D`) applies
+  when a workspace is created without a `ttl`.
+- Without a config file the server runs one `default` namespace on Docker with
+  `alpine:3` (or the fake box when `WORKSPACES_BOX=fake`).
+- Port, host, store and web root are environment variables; see
+  `apps/server/README.md`.
 
-Box providers, image catalogs and auth are left out for now.
+Auth is left out for now. With no auth, the default host `127.0.0.1` keeps the
+service local to the machine.

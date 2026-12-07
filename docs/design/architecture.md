@@ -36,14 +36,19 @@ durable AI conversation bound to a box: `workspace = box + AI session`.
 
 - API: create/configure, post message, read state, stream output, delete.
 - Owns the **per-workspace inbox** (ordered, durable, deduplicated) and the
-  workspace record. Storage: Azure Table (records and messages), Blob (message
-  payloads) and Queue (wake-up doorbell).
-- Orchestrates each workspace: wake the box through the Box Manager, deliver
+  workspace record. Storage goes through a pluggable key-value store: SQLite
+  is implemented; hosted backends (e.g. Postgres, Cosmos DB, Azure Table) are
+  future work. The inbox itself is planned.
+- Serves the **namespaces** declared in its config file. Each namespace sets
+  its box settings inline (box type, e.g. `docker`, plus that type's settings
+  such as the image), a default TTL and labels. Namespaces are read-only over
+  the API.
+- Planned: orchestrates each workspace: wake the box through the Box Manager, deliver
   messages to the Agent Host, collect output, and hibernate when idle and the
   inbox is drained.
-- Serves usage and telemetry views by querying Azure Monitor server-side,
+- Planned: serves usage and telemetry views by querying Azure Monitor server-side,
   scoped to the caller's workspaces.
-- Authenticates callers and scopes workspaces to a tenant.
+- Planned: authenticates callers and scopes workspaces to a tenant.
 
 Outside the Box Manager, it does not know how compute works; it never
 knows how the agent runs.
@@ -56,6 +61,19 @@ split out later if needed.
 
 Compute abstraction. Gives Workspaces a durable box without exposing the
 backend.
+
+**Implemented today:** a `BoxRuntime` interface (`@workspaces/box`) with
+`create`, `exec` and `destroy`. Each box type is its own package that exports
+a runtime factory and a zod schema for its settings; the server's config
+validates each namespace's `box` against them. Types today: `docker`
+(`@workspaces/box-docker`: a `sleep infinity` container labelled
+`workspaces.managed=true`, `workspaces.namespace` and `workspaces.key`; only
+labelled containers are ever removed) and `fake` (in memory, for tests and
+dev). A workspace stores the box settings it was created with, so it is
+destroyed by the right runtime even after config changes. New types (e.g.
+ACA sandboxes, Azure VMs) are added as new packages.
+
+**Planned:**
 
 - Create, rehydrate (restore from snapshot), hibernate (snapshot and stop) and
   delete boxes.
@@ -71,7 +89,9 @@ implementing that interface, without changes to the rest of Workspaces or the Ag
 
 It knows nothing about messages, agents or callers' domains.
 
-### 4. Agent Host (in the box)
+### 4. Agent Host (in the box) — planned
+
+Not implemented yet; this section is the design.
 
 Runs the real **Copilot CLI** inside the box, so the agent behaves exactly like
 local Copilot CLI (custom agents, skills, MCP config, permissions). Two parts,
@@ -107,16 +127,17 @@ survives through the box's snapshot.
 
 A read-mostly client of the Workspaces API for operators and users.
 
-- List workspaces and their boxes (state, provider, age, inbox depth).
-- Show a workspace's live and past AI transcript (from the Workspaces events
+- List workspaces in a namespace picked from the configured namespaces, and
+  create, edit and delete them.
+- Planned: show a workspace's live and past AI transcript (from the Workspaces events
   stream).
-- Show telemetry and consumption (tokens, premium requests, turn durations,
+- Planned: show telemetry and consumption (tokens, premium requests, turn durations,
   box time) from the Workspaces API.
 
 It holds no state of its own, talks only to the Workspaces API, and uses the
 same auth as other callers.
 
-### 6. Telemetry (Azure Monitor)
+### 6. Telemetry (Azure Monitor) — planned
 
 Copilot CLI emits OpenTelemetry, tagged with the workspace key and box ID, to
 Azure Monitor (Application Insights and Log
