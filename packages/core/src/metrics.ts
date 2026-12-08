@@ -135,7 +135,7 @@ export const boxTimeline = (
 };
 
 /** Aggregates a workspace's messages and lifecycle events. */
-export const buildWorkspaceMetrics = (
+const buildWorkspaceMetrics = (
   workspace: {
     createdAt: string;
     state: string;

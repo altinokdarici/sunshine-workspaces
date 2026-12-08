@@ -23,7 +23,7 @@ export type TelemetryOptions = {
   serviceVersion?: string;
 };
 
-export type LogLevel = "info" | "warn" | "error";
+type LogLevel = "info" | "warn" | "error";
 
 export type Telemetry = {
   enabled: boolean;

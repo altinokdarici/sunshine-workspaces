@@ -8,7 +8,7 @@ export type Json =
       [key: string]: Json;
     };
 
-export type Entry = {
+type Entry = {
   value: Json;
   etag: string;
 };

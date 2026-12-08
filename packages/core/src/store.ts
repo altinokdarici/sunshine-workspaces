@@ -29,7 +29,7 @@ export type Versioned<T> = {
   etag: string;
 };
 
-export type WorkspaceListOptions = {
+type WorkspaceListOptions = {
   after?: string | undefined;
   limit: number;
   state?: WorkspaceState | undefined;

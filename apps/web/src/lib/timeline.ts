@@ -18,12 +18,12 @@ export const segmentWidth = (s: Pick<TimelineSegment, "state" | "durationMs">) =
   return GAP_MIN + f * (GAP_MAX - GAP_MIN);
 };
 
-export type LaidSegment = TimelineSegment & {
+type LaidSegment = TimelineSegment & {
   x: number;
   w: number;
 };
 
-export type Marker = {
+type Marker = {
   event: LifecycleEvent;
   x: number;
 };

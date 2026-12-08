@@ -12,11 +12,13 @@
     "lint": "biome check .",
     "format": "biome format --write .",
     "test": "vitest run",
-    "image:build": "pnpm --filter @workspaces/agent-host build && docker build -f images/default/Dockerfile -t workspaces/default:dev packages/agent-host/dist"
+    "image:build": "pnpm --filter @workspaces/agent-host build && docker build -f images/default/Dockerfile -t workspaces/default:dev packages/agent-host/dist",
+    "knip": "knip"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.9",
     "@types/node": "catalog:",
+    "knip": "^6.53.0",
     "typescript": "catalog:",
     "vitest": "catalog:"
   }
