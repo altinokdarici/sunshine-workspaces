@@ -162,6 +162,15 @@ when the current state began.
   Destroy removes the container and any `workspaces-snapshot/*` images of the
   workspace. Refs to such images (from the old `docker commit` hibernate)
   still resume by running a new container from the image.
+- **ACA sandbox** (`snapshot: "memory"`, `packages/box-aca`): hibernate is a
+  memory and disk snapshot, then the sandbox is deleted; resume creates a
+  sandbox from the snapshot (processes, including the agent host, continue)
+  and deletes the snapshot. Env, including the box token, goes in a root-only
+  file written through the files API, not in the sandbox's readable
+  `environment`. Boxes pull from the service, so `WORKSPACES_INTERNAL_URL`
+  must be a public https URL. Sandboxes stay up between messages and
+  hibernate after the namespace `idleTimeout`. Setup (sandbox group, disk
+  image import, role assignment) is in the package README.
 
 The box token is 32 random bytes made at workspace create. Only its sha256 is
 stored on the workspace record. A token only authorizes its own workspace;

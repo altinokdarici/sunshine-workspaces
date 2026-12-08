@@ -21,6 +21,9 @@
       "path": "../../packages/box-docker"
     },
     {
+      "path": "../../packages/box-aca"
+    },
+    {
       "path": "../../packages/store"
     },
     {

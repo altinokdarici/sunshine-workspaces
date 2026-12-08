@@ -1,11 +1,13 @@
 import { FakeBoxSettings } from "@workspaces/box";
+import { AcaBoxSettings } from "@workspaces/box-aca";
 import { DockerBoxSettings } from "@workspaces/box-docker";
 import { Duration, Labels, NamespaceName } from "@workspaces/contract";
 import type { NamespaceDef } from "@workspaces/core";
 import { z } from "zod";
 
-/** One member per box package; add new box types (e.g. aca-sandbox) here. */
+/** One member per box package; add new box types here. */
 const BoxConfig = z.discriminatedUnion("type", [
+  AcaBoxSettings,
   DockerBoxSettings,
   FakeBoxSettings,
 ]);
