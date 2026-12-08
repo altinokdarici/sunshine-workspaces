@@ -1,5 +1,5 @@
 import { request } from "node:http";
-import type { BoxRef, BoxRuntime, BoxSpec, ExecResult } from "@workspaces/box";
+import type { BoxRef, BoxRuntime, ExecResult } from "@workspaces/box";
 import { z } from "zod";
 
 export const DEFAULT_SOCKET_PATH = "/var/run/docker.sock";
@@ -20,6 +20,15 @@ export type DockerRuntimeOptions = {
 };
 
 const MANAGED = "workspaces.managed";
+const SNAPSHOT = "workspaces.snapshot";
+/** Repository the snapshot images live in, for all generations of one box. */
+const SNAPSHOT_REPO = "workspaces.snapshot.repo";
+const SNAPSHOT_SEQ = "workspaces.snapshot.seq";
+/** On a resumed container: the snapshot image it runs from. */
+const SNAPSHOT_IMAGE = "workspaces.snapshot.image";
+const SNAPSHOT_PREFIX = "workspaces-snapshot/";
+
+const isSnapshotRef = (ref: BoxRef) => ref.startsWith(SNAPSHOT_PREFIX);
 
 type Response = {
   status: number;
@@ -103,20 +112,57 @@ export const createDockerRuntime = ({
   type Labels = Record<string, string> | null | undefined;
   const isManaged = (labels: Labels) => labels?.[MANAGED] === "true";
 
+  type Inspected = {
+    Id: string;
+    Name?: string;
+    Config: {
+      Labels: Labels;
+      Env?: string[] | null;
+    };
+  };
   const inspectContainer = (id: string) =>
-    json<{
-      Id: string;
-      Config: {
-        Labels: Labels;
-      };
-    }>("GET", `/containers/${encodeURIComponent(id)}/json`, undefined, true);
+    json<Inspected>("GET", `/containers/${encodeURIComponent(id)}/json`, undefined, true);
   const inspectImage = (name: string) =>
-    json<{
-      Id: string;
-      Config: {
-        Labels: Labels;
-      };
-    }>("GET", `/images/${encodeURIComponent(name)}/json`, undefined, true);
+    json<Inspected>("GET", `/images/${encodeURIComponent(name)}/json`, undefined, true);
+
+  /** Removes a managed image by name or id; resolves if it is already gone. */
+  const removeImage = async (name: string) => {
+    const info = await inspectImage(name);
+    if (!info) {
+      return;
+    }
+    if (!isManaged(info.Config.Labels)) {
+      throw new Error(`refusing to remove unmanaged image ${name}`);
+    }
+    await json("DELETE", `/images/${encodeURIComponent(name)}?force=true`, undefined, true);
+  };
+
+  /** Removes every snapshot image of one workspace, newest (children) first. */
+  const removeSnapshots = async (labels: Labels) => {
+    const namespace = labels?.["workspaces.namespace"];
+    const key = labels?.["workspaces.key"];
+    if (namespace === undefined || key === undefined) {
+      return;
+    }
+    const filters = JSON.stringify({
+      label: [
+        `${MANAGED}=true`,
+        `${SNAPSHOT}=true`,
+        `workspaces.namespace=${namespace}`,
+        `workspaces.key=${key}`,
+      ],
+    });
+    const images =
+      (await json<
+        {
+          Id: string;
+          Created: number;
+        }[]
+      >("GET", `/images/json?filters=${encodeURIComponent(filters)}`)) ?? [];
+    for (const image of images.sort((a, b) => b.Created - a.Created)) {
+      await removeImage(image.Id);
+    }
+  };
 
   const removeContainer = async (id: string) => {
     const info = await inspectContainer(id);
@@ -145,14 +191,18 @@ export const createDockerRuntime = ({
     }
   };
 
-  const run = async (spec: BoxSpec, image: string): Promise<BoxRef> => {
+  const run = async (
+    image: string,
+    env: string[],
+    labels: Record<string, string>,
+  ): Promise<BoxRef> => {
     const created = await json<{
       Id: string;
     }>("POST", "/containers/create", {
       Image: image,
       // The image's own command runs; an open stdin keeps shell-only images (e.g. alpine) alive.
       OpenStdin: true,
-      Env: Object.entries(spec.env ?? {}).map(([name, value]) => `${name}=${value}`),
+      Env: env,
       HostConfig:
         network === "host"
           ? {
@@ -169,9 +219,8 @@ export const createDockerRuntime = ({
               ],
             },
       Labels: {
+        ...labels,
         [MANAGED]: "true",
-        "workspaces.namespace": spec.namespace,
-        "workspaces.key": spec.key,
       },
     });
     if (!created) {
@@ -189,7 +238,14 @@ export const createDockerRuntime = ({
   return {
     async create(spec) {
       await ensureImage(spec.image);
-      return run(spec, spec.image);
+      return run(
+        spec.image,
+        Object.entries(spec.env ?? {}).map(([name, value]) => `${name}=${value}`),
+        {
+          "workspaces.namespace": spec.namespace,
+          "workspaces.key": spec.key,
+        },
+      );
     },
 
     async exec(ref, argv): Promise<ExecResult> {
@@ -220,7 +276,69 @@ export const createDockerRuntime = ({
     },
 
     async destroy(ref) {
-      await removeContainer(ref);
+      if (isSnapshotRef(ref)) {
+        const info = await inspectImage(ref);
+        if (info) {
+          await removeSnapshots(info.Config.Labels);
+        }
+        return;
+      }
+      const labels = await removeContainer(ref);
+      if (labels) {
+        await removeSnapshots(labels);
+      }
+    },
+
+    async hibernate(ref) {
+      const info = await inspectContainer(ref);
+      if (!info) {
+        throw new Error(`no container ${ref}`);
+      }
+      const labels = info.Config.Labels ?? {};
+      if (!isManaged(labels)) {
+        throw new Error(`refusing to hibernate unmanaged container ${ref}`);
+      }
+      const name = (info.Name ?? info.Id).replace(/^\//, "").toLowerCase();
+      const repo = labels[SNAPSHOT_REPO] ?? `${SNAPSHOT_PREFIX}${name}`;
+      const seq = Number(labels[SNAPSHOT_SEQ] ?? 0) + 1;
+      // Stop first so the agent host and its agent flush and exit cleanly.
+      await json("POST", `/containers/${encodeURIComponent(info.Id)}/stop?t=10`, undefined, true);
+      const { [SNAPSHOT_IMAGE]: previous, ...kept } = labels;
+      await json(
+        "POST",
+        `/commit?container=${encodeURIComponent(info.Id)}&repo=${encodeURIComponent(repo)}&tag=${seq}`,
+        {
+          Labels: {
+            ...kept,
+            [MANAGED]: "true",
+            [SNAPSHOT]: "true",
+            [SNAPSHOT_REPO]: repo,
+            [SNAPSHOT_SEQ]: String(seq),
+          },
+        },
+      );
+      const snapshot = `${repo}:${seq}`;
+      if (!(await inspectImage(snapshot))) {
+        throw new Error(`commit of ${ref} produced no image`);
+      }
+      await removeContainer(info.Id);
+      if (previous && previous !== snapshot) {
+        await removeImage(previous);
+      }
+      return snapshot;
+    },
+
+    async resume(ref) {
+      const info = await inspectImage(ref);
+      const labels = info?.Config.Labels ?? {};
+      if (!info || !isManaged(labels) || labels[SNAPSHOT] !== "true") {
+        throw new Error(`no snapshot image ${ref}`);
+      }
+      return run(ref, info.Config.Env ?? [], {
+        ...labels,
+        [SNAPSHOT]: "false",
+        [SNAPSHOT_IMAGE]: ref,
+      });
     },
   };
 };

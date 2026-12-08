@@ -38,9 +38,21 @@ const Ttl = z.string().transform((value, ctx) => {
   return z.NEVER;
 });
 
+/** Like `Ttl`, plus "0", "never" or any zero duration to never hibernate, as `null`. */
+const IdleTimeout = z
+  .union([
+    z.enum([
+      "0",
+      "never",
+    ]),
+    Ttl,
+  ])
+  .transform((value) => (value === "never" || !/[1-9]/.test(value) ? null : value));
+
 const NamespaceConfig = z.strictObject({
   box: BoxConfig,
   defaultTtl: Ttl.default("P14D"),
+  idleTimeout: IdleTimeout.default("PT15M"),
   labels: Labels.default({}),
 });
 

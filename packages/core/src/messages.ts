@@ -9,6 +9,7 @@ import {
   TURN_EVENT,
 } from "@workspaces/contract";
 import type { Ctx } from "./ctx.js";
+import { touch } from "./lifecycle.js";
 import { redactLine } from "./redact.js";
 import { err, ok, type Result } from "./result.js";
 import type { Store, Versioned } from "./store.js";
@@ -20,6 +21,8 @@ export type MessagesDeps = {
   pollIntervalMs?: number;
   /** A running message with no heartbeat for this long is failed as lost. */
   lostAfterMs?: number;
+  /** Called after a message is queued, e.g. to wake a hibernated box. */
+  onQueued?: (namespace: string, key: string) => void;
 };
 
 export const LOST_ERROR = `${LOST_PREFIX} the agent stopped responding`;
@@ -58,6 +61,7 @@ export const createMessages = ({
   now,
   pollIntervalMs = 250,
   lostAfterMs = 120_000,
+  onQueued,
 }: MessagesDeps) => {
   const exists = async (namespace: string, key: string) =>
     (await store.workspaces.get(namespace, key)) !== undefined;
@@ -115,6 +119,9 @@ export const createMessages = ({
       if (!(await store.messages.create(namespace, key, message))) {
         return err("Conflict", "Message id collision; retry");
       }
+      // Changes the workspace etag, so a concurrent idle-hibernate check can't miss this message.
+      await touch(store, now, namespace, key);
+      onQueued?.(namespace, key);
       return ok(message);
     },
 
@@ -311,6 +318,7 @@ export const createMessages = ({
       if (!(await store.messages.update(namespace, key, message, existing.etag))) {
         return err("Conflict", `Message '${id}' was modified concurrently`);
       }
+      await touch(store, now, namespace, key);
       return ok(message);
     },
   };

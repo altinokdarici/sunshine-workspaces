@@ -21,17 +21,16 @@ How the Workspaces Service is built inside. For the components around it, see
 - **Domain**: Namespaces (declared in config, read-only), Workspaces and
   the per-workspace Inbox (planned).
 - **Runtime** (Orchestrator and Agent channel are planned; the Reaper fails
-  lost messages today):
+  lost messages and hibernates and resumes boxes today):
   - **Orchestrator**: one loop per workspace with a single owner (a lease):
     wake the box, deliver the message, collect the output, and hibernate when
     idle.
   - **Reaper**: a periodic sweep. It expires TTLs, hibernates boxes left
     idle, deletes orphaned boxes and retries workspaces stuck in a
     transition.
-  - **Box runtimes**: today `create`, `exec` and `destroy` through the
-    `BoxRuntime` interface, one runtime per box type (Docker, fake), picked by
-    the box settings stored on each workspace. Rehydrate and hibernate are
-    planned.
+  - **Box runtimes**: `create`, `exec`, `hibernate`, `resume` and `destroy`
+    through the `BoxRuntime` interface, one runtime per box type (Docker,
+    fake), picked by the box settings stored on each workspace.
   - **Agent channel**: talks to the Agent Host inside the box.
 - **Store interface**: records, inbox and leases. Core maps records onto a
   small key-value `Backend` (`@workspaces/store`): `get`, atomic
@@ -127,6 +126,39 @@ Nothing about a turn is kept in service memory; it is all in the store.
   in the meantime only matter if the outage outlasts the 2-minute window; then
   the late result gets `409`, which the host logs and drops.
 
+## Hibernate and resume
+
+`core.lifecycle` moves a workspace `ready → hibernating → hibernated →
+resuming → ready`. Each step is an etag CAS on the workspace record, and the
+slow box call (`BoxRuntime.hibernate` / `resume`, each returning a new box ref
+that is persisted) runs between two steps. `stateSince` on the record marks
+when the current state began.
+
+- **Hibernate** (API or idle): the CAS into `hibernating` also checks that the
+  workspace has no queued or running message. `messages.send` stores the
+  message and then bumps the workspace's `lastActiveAt`, which changes its
+  etag, so a message racing an idle hibernate either makes the CAS fail or is
+  seen by the check after `hibernated`, which resumes right away. A hibernate
+  failure returns the workspace to `ready` with `error` set.
+- **Resume**: a message posted to a hibernated workspace calls `wake`, which
+  starts a resume in the background. Resuming sets `lastActiveAt` to now. A
+  resume failure returns the workspace to `hibernated` with `error` set; the
+  next reaper pass tries again while a message is queued.
+- **Reaper** (same loop as lost turns): hibernates `ready` workspaces whose
+  last activity (created, last message queued or finished) is older than the
+  namespace's `idleTimeout`; resumes `hibernated` workspaces with queued
+  messages (covers a service restart between storing the message and waking
+  the box); and re-runs the box call for a workspace stuck in `hibernating` or
+  `resuming` for over 5 minutes (`stuckAfterMs`).
+- **Docker**: hibernate stops the container, `docker commit`s it to
+  `workspaces-snapshot/<container>:<n>` (labelled `workspaces.managed=true`),
+  and removes the container and the previous snapshot. Resume runs a new
+  container from the image with the same env, labels, network and extra
+  hosts. The Copilot session (`/work/.copilot`) and the host's state
+  (`/work/.ws`) are in the container filesystem, so `--resume` continues the
+  same conversation. Destroy removes the container and every snapshot of the
+  workspace.
+
 The box token is 32 random bytes made at workspace create. Only its sha256 is
 stored on the workspace record. A token only authorizes its own workspace;
 anything else gets `401`. The token reaches the box as env through
@@ -145,6 +177,7 @@ once at startup; the server refuses to start on any error.
     "github": {
       "box": { "type": "docker", "image": "workspaces/default:dev" },
       "defaultTtl": "7d",
+      "idleTimeout": "10m",
       "labels": { "team": "x" }
     }
   }
@@ -157,6 +190,9 @@ once at startup; the server refuses to start on any error.
   image sections.
 - `defaultTtl` (ISO 8601 or shorthand like `7d`, `12h`; default `P14D`) applies
   when a workspace is created without a `ttl`.
+- `idleTimeout` (ISO 8601 or shorthand like `10m`; default `PT15M`; `0` or
+  `"never"` disables it) is how long a ready workspace may sit with no
+  activity before the reaper hibernates it.
 - Without a config file the server runs one `default` namespace on Docker with
   `workspaces/default:dev` (or the fake box when `WORKSPACES_BOX=fake`).
 - Port, host, store and web root are environment variables; see

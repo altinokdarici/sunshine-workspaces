@@ -65,3 +65,29 @@ describe("createFakeRuntime", () => {
     expect(rt.boxes.size).toBe(0);
   });
 });
+
+describe("fake hibernate and resume", () => {
+  it("keeps files across a cycle and destroys snapshots", async () => {
+    const rt = createFakeRuntime();
+    const ref = await rt.create(spec);
+    await rt.exec(ref, [
+      "write",
+      "/f",
+      "kept",
+    ]);
+    const snap = await rt.hibernate(ref);
+    expect(rt.boxes.has(ref)).toBe(false);
+    const next = await rt.resume(snap);
+    expect(
+      (
+        await rt.exec(next, [
+          "cat",
+          "/f",
+        ])
+      ).stdout,
+    ).toBe("kept");
+    const again = await rt.hibernate(next);
+    await rt.destroy(again);
+    expect(rt.snapshots.size + rt.boxes.size).toBe(0);
+  });
+});

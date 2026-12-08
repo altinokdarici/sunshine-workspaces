@@ -24,7 +24,13 @@ export type WorkspacesDeps = {
   boxEnv: Record<string, string>;
 };
 
-const wire = ({ boxRef: _b, box: _x, tokenHash: _h, ...rest }: StoredWorkspace): Workspace => rest;
+export const wire = ({
+  boxRef: _b,
+  box: _x,
+  tokenHash: _h,
+  stateSince: _s,
+  ...rest
+}: StoredWorkspace): Workspace => rest;
 
 const summary = ({
   image: _i,
@@ -33,6 +39,7 @@ const summary = ({
   boxRef: _b,
   box: _x,
   tokenHash: _h,
+  stateSince: _s,
   ...rest
 }: StoredWorkspace): WorkspaceSummary => rest;
 

@@ -12,6 +12,7 @@ describe("parseConfig", () => {
               image: "alpine:3",
             },
             defaultTtl: "7d",
+            idleTimeout: "10m",
             labels: {
               team: "x",
             },
@@ -31,6 +32,7 @@ describe("parseConfig", () => {
           image: "alpine:3",
         },
         defaultTtl: "P7D",
+        idleTimeout: "PT10M",
         labels: {
           team: "x",
         },
@@ -42,9 +44,29 @@ describe("parseConfig", () => {
           image: "fake",
         },
         defaultTtl: "P14D",
+        idleTimeout: "PT15M",
         labels: {},
       },
     ]);
+  });
+
+  it("disables idle hibernation with 0, never or a zero duration", () => {
+    const idle = (idleTimeout: string) =>
+      parseConfig({
+        namespaces: {
+          a: {
+            box: {
+              type: "fake",
+            },
+            idleTimeout,
+          },
+        },
+      })[0]?.idleTimeout;
+    expect(idle("0")).toBeNull();
+    expect(idle("never")).toBeNull();
+    expect(idle("PT0S")).toBeNull();
+    expect(idle("PT1H")).toBe("PT1H");
+    expect(() => idle("soon")).toThrow();
   });
 
   it("accepts ISO and shorthand time ttls", () => {

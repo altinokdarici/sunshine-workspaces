@@ -10,8 +10,12 @@ export type NamespaceDef = {
   labels: Labels;
   /** ISO 8601 duration; workspaces created without a ttl get this one. */
   defaultTtl: string;
+  /** ISO 8601 duration a ready workspace may idle before it hibernates (default PT15M); null never. */
+  idleTimeout?: string | null;
   box: BoxSettings;
 };
+
+export const DEFAULT_IDLE_TIMEOUT = "PT15M";
 
 export type NamespacesDeps = {
   store: Store;
@@ -23,10 +27,17 @@ export const createNamespaces = ({ store, defs }: NamespacesDeps) => {
     ...defs.values(),
   ].sort((a, b) => (a.name < b.name ? -1 : 1));
 
-  const view = async ({ name, labels, defaultTtl, box }: NamespaceDef): Promise<Namespace> => ({
+  const view = async ({
     name,
     labels,
     defaultTtl,
+    idleTimeout,
+    box,
+  }: NamespaceDef): Promise<Namespace> => ({
+    name,
+    labels,
+    defaultTtl,
+    idleTimeout: idleTimeout === undefined ? DEFAULT_IDLE_TIMEOUT : idleTimeout,
     box: {
       type: box.type,
     },

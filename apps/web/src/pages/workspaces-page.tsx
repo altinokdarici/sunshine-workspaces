@@ -14,7 +14,9 @@ const states: WorkspaceState[] = [
   "creating",
   "ready",
   "running",
+  "hibernating",
   "hibernated",
+  "resuming",
   "deleting",
   "failed",
 ];

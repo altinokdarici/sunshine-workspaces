@@ -62,4 +62,53 @@ describe.skipIf(process.env.WORKSPACES_DOCKER_TESTS !== "1")("docker runtime (in
     await rt.destroy(ref);
     await rt.destroy(ref);
   });
+
+  it("hibernates to a snapshot image, resumes from it and destroys both", {
+    timeout: 180_000,
+  }, async () => {
+    const ref = await rt.create({
+      ...spec,
+      key: `${spec.key}-h`,
+      env: {
+        HELLO: "world",
+      },
+    });
+    created.push(ref);
+    await rt.exec(ref, [
+      "sh",
+      "-c",
+      "echo kept > /kept",
+    ]);
+    const snap1 = await rt.hibernate(ref);
+    expect(snap1).toMatch(/^workspaces-snapshot\/.+:1$/);
+    expect(
+      await rt
+        .exec(ref, [
+          "true",
+        ])
+        .catch(() => "gone"),
+    ).toBe("gone");
+
+    const box1 = await rt.resume(snap1);
+    created.push(box1);
+    expect(
+      await rt.exec(box1, [
+        "sh",
+        "-c",
+        'cat /kept; echo "$HELLO"',
+      ]),
+    ).toMatchObject({
+      stdout: "kept\nworld\n",
+    });
+
+    const snap2 = await rt.hibernate(box1);
+    expect(snap2).toBe(snap1.replace(/:1$/, ":2"));
+    const box2 = await rt.resume(snap2);
+    created.push(box2);
+    // The first snapshot went once the second existed.
+    expect(await rt.resume(snap1).catch(() => "gone")).toBe("gone");
+
+    await rt.destroy(box2);
+    expect(await rt.resume(snap2).catch(() => "gone")).toBe("gone");
+  });
 });

@@ -7,6 +7,8 @@ const toneByState: Record<WorkspaceState, Tone> = {
   running: "running",
   creating: "running",
   hibernated: "queued",
+  hibernating: "running",
+  resuming: "running",
   deleting: "warn",
   failed: "fail",
 };
@@ -15,7 +17,11 @@ export const stateTone = (state: WorkspaceState): Tone => toneByState[state] ?? 
 
 /** States that will change on their own soon, so the list polls faster. */
 export const isTransient = (state: WorkspaceState) =>
-  state === "creating" || state === "running" || state === "deleting";
+  state === "creating" ||
+  state === "running" ||
+  state === "deleting" ||
+  state === "hibernating" ||
+  state === "resuming";
 
 export const pollDelay = (states: WorkspaceState[]) => (states.some(isTransient) ? 5_000 : 20_000);
 
@@ -161,7 +167,7 @@ export const shortRelative = (iso: string, now = Date.now()) => {
 
 /** Shape of the status dot: pulsing, hollow (idle) or square (closing). */
 export const dotVariant = (state: WorkspaceState) =>
-  state === "running" || state === "creating"
+  state === "running" || state === "creating" || state === "hibernating" || state === "resuming"
     ? "live"
     : state === "hibernated"
       ? "hollow"
