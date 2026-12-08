@@ -1,7 +1,9 @@
 import { useEffect } from "react";
 import { TopBar } from "./components/top-bar.js";
 import { useLocation } from "./hooks/use-location.js";
-import { matchRoute, nsOf } from "./lib/router.js";
+import { daysOf, matchRoute, nsOf } from "./lib/router.js";
+import { NamespacePage } from "./pages/namespace-page.js";
+import { NamespacesPage } from "./pages/namespaces-page.js";
 import { NotFoundPage } from "./pages/not-found-page.js";
 import { WorkspacePage } from "./pages/workspace-page.js";
 import { WorkspacesPage } from "./pages/workspaces-page.js";
@@ -19,12 +21,16 @@ export const App = () => {
   ]);
   return (
     <>
-      <TopBar ns={ns} />
+      <TopBar ns={ns} section={route.name.startsWith("namespace") ? "namespaces" : "workspaces"} />
       <main className="page">
         {route.name === "list" ? (
           <WorkspacesPage key={ns} ns={ns} url={url} />
         ) : route.name === "detail" ? (
           <WorkspacePage key={`${ns}/${route.key}`} ns={ns} wsKey={route.key} />
+        ) : route.name === "namespaces" ? (
+          <NamespacesPage days={daysOf(url)} />
+        ) : route.name === "namespace" ? (
+          <NamespacePage key={route.ns} name={route.ns} days={daysOf(url)} />
         ) : (
           <NotFoundPage ns={ns} pathname={url.pathname} />
         )}

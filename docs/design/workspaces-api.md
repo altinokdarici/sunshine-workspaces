@@ -49,7 +49,8 @@ them. Who may call which namespace is decided by the auth layer (planned).
   labels: Record<string, string>;
   defaultTtl: string;        // ISO 8601 duration
   idleTimeout: string | null; // ISO 8601; a ready workspace idle this long is hibernated; null = never
-  box: { type: string };     // non-secret summary of the box settings
+  box: { type: string; image: string }; // non-secret summary of the box settings
+  githubApp: boolean;        // boxes use a GitHub App for Copilot (its secrets are never returned)
   workspaceCount: number;
 }
 ```
@@ -307,9 +308,38 @@ lifecycle events (never from a telemetry backend):
 }
 ```
 
-#### `GET /metrics` (planned)
+#### `GET /namespaces/{ns}/metrics`
 
-Usage for the whole namespace.
+Usage of a namespace's workspaces over the last `days` UTC days (today
+included), computed from stored messages on each request. Messages count on the
+day they were created. `400` if `days` isn't 7, 30 or 90; `404` if the
+namespace isn't declared.
+
+```ts
+// Query
+{ days?: 7 | 30 | 90 }   // default 30
+
+// Response: 200
+{
+  range: { from: string; to: string; days: number };
+  workspaces: { total; running; hibernated; failed };   // current states, ignoring range
+  totals: {
+    workspaces: number;   // with a message in range
+    messages; done; failed; metered: number;
+    aic; premiumRequests: number;
+    tokens: TokenCounts; cacheHitRate: number | null;
+    llmCalls; toolCalls; toolFailures; errors: number;
+    activeMs: number;
+    successRate: number | null;  // done / (done + failed)
+  };
+  perWorkspace: { aic; tokens; messages: Distribution };  // { count, avg, p50, p95, max }, metered workspaces only
+  daily: { date: string; messages; workspaces; aic; tokens; failed: number }[];  // oldest first, zero-filled
+  byModel: ModelUsage[];  // merged, ≤ 8
+  byTool: ToolUsage[];    // merged, ≤ 32
+  byWorkspace: { key; state; messages; failed; aic; tokens; lastMessageAt }[]; // by AIC, ≤ 200
+  errors: { key; messageId; at; error }[];  // failed messages, newest first, ≤ 20
+}
+```
 
 ## Errors
 

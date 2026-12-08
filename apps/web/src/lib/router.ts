@@ -9,6 +9,13 @@ export type Route =
       key: string;
     }
   | {
+      name: "namespaces";
+    }
+  | {
+      name: "namespace";
+      ns: string;
+    }
+  | {
       name: "notFound";
     };
 
@@ -16,6 +23,18 @@ export const matchRoute = (pathname: string): Route => {
   if (pathname === "/") {
     return {
       name: "list",
+    };
+  }
+  if (pathname === "/namespaces") {
+    return {
+      name: "namespaces",
+    };
+  }
+  const n = /^\/n\/([^/]+)$/.exec(pathname);
+  if (n?.[1]) {
+    return {
+      name: "namespace",
+      ns: decodeURIComponent(n[1]),
     };
   }
   const m = /^\/w\/(.+)$/.exec(pathname);
@@ -65,6 +84,18 @@ export const setParams = (params: Record<string, string | undefined>) => {
 };
 
 export const nsOf = (url: URL) => url.searchParams.get("ns") || "default";
+
+export const RANGES = [
+  7,
+  30,
+  90,
+] as const;
+
+/** The `days` query param: 7, 30 or 90, else 30. */
+export const daysOf = (url: URL) => {
+  const d = Number(url.searchParams.get("days"));
+  return RANGES.find((r) => r === d) ?? 30;
+};
 
 export const href = (path: string, ns: string) =>
   ns === "default" ? path : `${path}?ns=${encodeURIComponent(ns)}`;

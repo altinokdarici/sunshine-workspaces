@@ -1894,3 +1894,114 @@ a.row:hover {
   margin: 0;
   font-variant-numeric: tabular-nums;
 }
+
+/* Top navigation */
+.topnav {
+  display: flex;
+  gap: 2px;
+  margin-left: var(--s4, 16px);
+}
+.topnav a {
+  padding: 4px 10px;
+  border-radius: var(--r-full);
+  font-size: 13px;
+  color: var(--muted);
+}
+.topnav a:hover {
+  color: var(--text);
+  background: var(--hover);
+}
+.topnav a[aria-current="page"] {
+  color: var(--text);
+  background: var(--sunken);
+  font-weight: 600;
+}
+
+/* Namespace pages */
+.range {
+  display: inline-flex;
+  border: 1px solid var(--border);
+  border-radius: var(--r-full);
+  padding: 2px;
+  margin: 0;
+  background: var(--surface);
+}
+.range button {
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  font-size: 13px;
+  padding: 3px 12px;
+  border-radius: var(--r-full);
+  cursor: pointer;
+}
+.range button[aria-pressed="true"] {
+  background: var(--sunken);
+  color: var(--text);
+  font-weight: 600;
+}
+.mtable td.tone-fail,
+.stat .tone-fail,
+.stat-strip .tone-fail,
+.err-list .tone-fail {
+  color: var(--fail);
+}
+.daily {
+  width: 100%;
+  height: auto;
+  display: block;
+}
+.daily .grid {
+  stroke: var(--border);
+  stroke-width: 1;
+}
+.daily .hover {
+  fill: transparent;
+}
+.daily g:hover > .hover {
+  fill: var(--hover);
+}
+.daily .msg-line {
+  fill: none;
+  stroke: var(--link);
+  stroke-width: 2;
+  pointer-events: none;
+}
+.daily .fail-dot,
+.fail-sw {
+  fill: var(--fail);
+  background: var(--fail);
+}
+.msg-sw {
+  background: var(--link);
+}
+.kv-list {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 6px 16px;
+  margin: 0;
+  font-size: 13px;
+}
+.kv-list dt {
+  color: var(--muted);
+}
+.kv-list dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.err-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 10px;
+  font-size: 13px;
+}
+.err-list .mono {
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.small {
+  font-size: 12px;
+}

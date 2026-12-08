@@ -132,3 +132,108 @@ export const LatencyChart = ({ latency }: { latency: Latency }) => {
     </svg>
   );
 };
+
+export type DailyPoint = {
+  date: string;
+  messages: number;
+  workspaces: number;
+  aic: number;
+  failed: number;
+};
+
+const niceMax = (n: number) => {
+  if (n <= 0) {
+    return 1;
+  }
+  const p = 10 ** Math.floor(Math.log10(n));
+  return (
+    ([
+      1,
+      2,
+      5,
+      10,
+    ].find((m) => m * p >= n) ?? 10) * p
+  );
+};
+
+const shortDate = (date: string) =>
+  new Date(`${date}T00:00:00Z`).toLocaleDateString(undefined, {
+    month: "short",
+    day: "numeric",
+    timeZone: "UTC",
+  });
+
+/** AIC bars (left axis), messages line (right axis) and a red dot under days with failures. */
+export const DailyChart = ({ days }: { days: DailyPoint[] }) => {
+  const w = 640;
+  const h = 160;
+  const left = 40;
+  const right = 36;
+  const top = 8;
+  const plotW = w - left - right;
+  const aicMax = niceMax(Math.max(0, ...days.map((d) => d.aic)));
+  const msgMax = niceMax(Math.max(0, ...days.map((d) => d.messages)));
+  const slot = plotW / Math.max(1, days.length);
+  const y = (v: number, max: number) => top + h - (v / max) * h;
+  const every = days.length <= 7 ? 1 : days.length <= 30 ? 7 : 14;
+  const pts = days
+    .map((d, i) => `${(left + slot * (i + 0.5)).toFixed(1)},${y(d.messages, msgMax).toFixed(1)}`)
+    .join(" ");
+  return (
+    <svg
+      className="daily"
+      viewBox={`0 0 ${w} ${h + top + 34}`}
+      role="img"
+      aria-label={`Daily AI credits and messages over ${days.length} days`}
+    >
+      {[
+        0,
+        0.25,
+        0.5,
+        0.75,
+        1,
+      ].map((f) => (
+        <g key={f}>
+          <line className="grid" x1={left} x2={w - right} y1={y(f, 1)} y2={y(f, 1)} />
+          <text className="hist-axis" x={left - 6} y={y(f, 1) + 4} textAnchor="end">
+            {formatAic(aicMax * f)}
+          </text>
+          <text className="hist-axis" x={w - right + 6} y={y(f, 1) + 4}>
+            {Number((msgMax * f).toFixed(1))}
+          </text>
+        </g>
+      ))}
+      {days.map((d, i) => {
+        const x = left + slot * i;
+        const bh = (d.aic / aicMax) * h;
+        const label =
+          i === 0 || i === days.length - 1 || (i % every === 0 && days.length - 1 - i >= every / 2);
+        return (
+          <g key={d.date}>
+            <title>
+              {`${shortDate(d.date)}: ${formatAic(d.aic)} AIC · ${d.messages} messages · ${d.workspaces} workspaces · ${d.failed} failed`}
+            </title>
+            <rect className="hover" x={x} y={top} width={slot} height={h} />
+            <rect
+              className="seg-0"
+              x={x + slot * 0.15}
+              y={top + h - bh}
+              width={slot * 0.7}
+              height={bh}
+              rx="2"
+            />
+            {d.failed ? (
+              <circle className="fail-dot" cx={x + slot / 2} cy={top + h + 6} r="3" />
+            ) : null}
+            {label ? (
+              <text className="hist-axis" x={x + slot / 2} y={top + h + 26} textAnchor="middle">
+                {shortDate(d.date)}
+              </text>
+            ) : null}
+          </g>
+        );
+      })}
+      <polyline className="msg-line" points={pts} />
+    </svg>
+  );
+};

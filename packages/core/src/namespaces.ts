@@ -38,6 +38,7 @@ export const createNamespaces = ({ store, defs }: NamespacesDeps) => {
     defaultTtl,
     idleTimeout,
     box,
+    copilot,
   }: NamespaceDef): Promise<Namespace> => ({
     name,
     labels,
@@ -45,7 +46,9 @@ export const createNamespaces = ({ store, defs }: NamespacesDeps) => {
     idleTimeout: idleTimeout === undefined ? DEFAULT_IDLE_TIMEOUT : idleTimeout,
     box: {
       type: box.type,
+      image: box.image,
     },
+    githubApp: Boolean(copilot?.githubApp),
     workspaceCount: await store.workspaces.count(name),
   });
 

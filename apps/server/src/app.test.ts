@@ -47,7 +47,9 @@ describe("GET /api/v1/namespaces/:ns", () => {
       idleTimeout: "PT15M",
       box: {
         type: "fake",
+        image: "fake",
       },
+      githubApp: false,
       workspaceCount: 0,
     });
   });
@@ -224,6 +226,34 @@ describe("GET /api/v1/namespaces/:ns/workspaces/:key/metrics", () => {
     });
     const missing = await app.request("/api/v1/namespaces/team-a/workspaces/nope/metrics");
     expect(missing.status).toBe(404);
+  });
+});
+
+describe("GET /api/v1/namespaces/:ns/metrics", () => {
+  it("rolls up the namespace over the requested days", async () => {
+    const app = make();
+    await post(app, "/api/v1/namespaces/team-a/workspaces/w", {});
+    const res = await app.request("/api/v1/namespaces/team-a/metrics?days=7");
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body).toMatchObject({
+      range: {
+        days: 7,
+      },
+      workspaces: {
+        total: 1,
+      },
+      totals: {
+        messages: 0,
+      },
+    });
+    expect(body.daily).toHaveLength(7);
+  });
+
+  it("returns 400 for unsupported days and 404 for unknown namespaces", async () => {
+    const app = make();
+    expect((await app.request("/api/v1/namespaces/team-a/metrics?days=12")).status).toBe(400);
+    expect((await app.request("/api/v1/namespaces/nope/metrics")).status).toBe(404);
   });
 });
 
