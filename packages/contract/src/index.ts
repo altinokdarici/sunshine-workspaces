@@ -17,7 +17,10 @@ export const Namespace = z.object({
   /** Non-secret summary of the box settings. */
   box: z.object({
     type: z.string(),
+    image: z.string(),
   }),
+  /** Whether boxes authenticate Copilot with a GitHub App (the app's secrets are never sent). */
+  githubApp: z.boolean(),
 });
 export type Namespace = z.infer<typeof Namespace>;
 
@@ -403,6 +406,103 @@ export const WorkspaceMetrics = z.object({
   }),
 });
 export type WorkspaceMetrics = z.infer<typeof WorkspaceMetrics>;
+
+export const MetricsDays = z.coerce
+  .number()
+  .pipe(
+    z.union([
+      z.literal(7),
+      z.literal(30),
+      z.literal(90),
+    ]),
+  )
+  .default(30);
+
+/** Count, mean, nearest-rank p50/p95 and max of one value per workspace. */
+export const Distribution = z.object({
+  count: z.number().int(),
+  avg: z.number(),
+  p50: z.number(),
+  p95: z.number(),
+  max: z.number(),
+});
+export type Distribution = z.infer<typeof Distribution>;
+
+/** Usage of a namespace's workspaces over the last `days` UTC days, by message `createdAt`. */
+export const NamespaceMetrics = z.object({
+  range: z.object({
+    from: z.string(),
+    to: z.string(),
+    days: z.number().int(),
+  }),
+  /** Current state of every workspace in the namespace, regardless of range. */
+  workspaces: z.object({
+    total: z.number().int(),
+    running: z.number().int(),
+    hibernated: z.number().int(),
+    failed: z.number().int(),
+  }),
+  totals: z.object({
+    /** Workspaces with at least one message in range. */
+    workspaces: z.number().int(),
+    messages: z.number().int(),
+    done: z.number().int(),
+    failed: z.number().int(),
+    metered: z.number().int(),
+    aic: z.number(),
+    premiumRequests: z.number(),
+    tokens: TokenCounts,
+    cacheHitRate: z.number().nullable(),
+    llmCalls: z.number().int(),
+    toolCalls: z.number().int(),
+    toolFailures: z.number().int(),
+    errors: z.number().int(),
+    activeMs: z.number(),
+    /** done / (done + failed), or null when nothing finished. */
+    successRate: z.number().nullable(),
+  }),
+  /** Over workspaces with at least one metered message in range. */
+  perWorkspace: z.object({
+    aic: Distribution,
+    tokens: Distribution,
+    messages: Distribution,
+  }),
+  /** One entry per UTC day, oldest first, zero-filled. */
+  daily: z.array(
+    z.object({
+      date: z.string(),
+      messages: z.number().int(),
+      workspaces: z.number().int(),
+      aic: z.number(),
+      tokens: z.number(),
+      failed: z.number().int(),
+    }),
+  ),
+  byModel: z.array(ModelUsage),
+  byTool: z.array(ToolUsage),
+  /** Workspaces with messages in range, by AIC then messages. At most 200. */
+  byWorkspace: z.array(
+    z.object({
+      key: z.string(),
+      state: WorkspaceState,
+      messages: z.number().int(),
+      failed: z.number().int(),
+      aic: z.number(),
+      tokens: z.number(),
+      lastMessageAt: z.string(),
+    }),
+  ),
+  /** Recent failed messages in range, newest first. At most 20. */
+  errors: z.array(
+    z.object({
+      key: z.string(),
+      messageId: z.string(),
+      at: z.string(),
+      error: z.string(),
+    }),
+  ),
+});
+export type NamespaceMetrics = z.infer<typeof NamespaceMetrics>;
 
 export const Problem = z.object({
   type: z.string(),

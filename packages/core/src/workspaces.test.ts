@@ -301,7 +301,9 @@ describe("namespaces", () => {
             idleTimeout: "PT15M",
             box: {
               type: "fake",
+              image: "img:1",
             },
+            githubApp: false,
             workspaceCount: 1,
           },
         ],

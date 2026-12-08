@@ -144,6 +144,7 @@ export const createCore = ({
     metrics: createMetrics({
       store,
       now,
+      defs,
     }),
     lifecycle,
     reaper: createReaper({

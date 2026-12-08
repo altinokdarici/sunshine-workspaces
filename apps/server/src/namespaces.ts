@@ -1,4 +1,4 @@
-import { ListQuery } from "@workspaces/contract";
+import { ListQuery, MetricsDays } from "@workspaces/contract";
 import type { Core } from "@workspaces/core";
 import { Hono } from "hono";
 import { coreError, ctxOf, problem } from "./http.js";
@@ -18,6 +18,15 @@ export const namespaceRoutes = (core: Core) => {
 
   app.get("/namespaces/:ns", async (c) => {
     const result = await core.namespaces.get(ctxOf(c), c.req.param("ns"));
+    return result.ok ? c.json(result.value) : coreError(c, result.error);
+  });
+
+  app.get("/namespaces/:ns/metrics", async (c) => {
+    const days = MetricsDays.safeParse(c.req.query("days"));
+    if (!days.success) {
+      return problem(c, 400, "Invalid", "days must be 7, 30 or 90");
+    }
+    const result = await core.metrics.namespace(ctxOf(c), c.req.param("ns"), days.data);
     return result.ok ? c.json(result.value) : coreError(c, result.error);
   });
 

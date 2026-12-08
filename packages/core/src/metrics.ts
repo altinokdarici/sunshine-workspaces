@@ -1,6 +1,7 @@
 import type {
   LifecycleEvent,
   Message,
+  NamespaceMetrics,
   StatPair,
   TimelineSegment,
   WorkspaceMetrics,
@@ -8,8 +9,10 @@ import type {
 import type { Ctx } from "./ctx.js";
 import { emptyLatency, mergeLatency } from "./latency.js";
 import { timingsOf, wireMessage } from "./messages.js";
+import { buildNamespaceMetrics } from "./namespace-metrics.js";
+import type { NamespaceDef } from "./namespaces.js";
 import { err, ok, type Result } from "./result.js";
-import type { Store } from "./store.js";
+import type { Store, StoredWorkspace } from "./store.js";
 import { addTokens, emptyTokens, mergeModels, mergeTools } from "./usage.js";
 
 const ms = (iso: string) => Date.parse(iso);
@@ -260,7 +263,42 @@ const buildWorkspaceMetrics = (
   };
 };
 
-export const createMetrics = ({ store, now }: { store: Store; now: () => Date }) => ({
+const PAGE = 500;
+
+export const createMetrics = ({
+  store,
+  now,
+  defs,
+}: {
+  store: Store;
+  now: () => Date;
+  defs: ReadonlyMap<string, NamespaceDef>;
+}) => ({
+  /** Rolls up every workspace of a declared namespace over the last `days` days. */
+  async namespace(_ctx: Ctx, namespace: string, days: number): Promise<Result<NamespaceMetrics>> {
+    if (!defs.has(namespace)) {
+      return err("NotFound", `Namespace '${namespace}' not found`);
+    }
+    const all: StoredWorkspace[] = [];
+    for (;;) {
+      const page = await store.workspaces.list(namespace, {
+        after: all.at(-1)?.key,
+        limit: PAGE,
+      });
+      all.push(...page);
+      if (page.length < PAGE) {
+        break;
+      }
+    }
+    const withMessages = await Promise.all(
+      all.map(async (workspace) => ({
+        workspace,
+        messages: (await store.messages.list(namespace, workspace.key)).map((m) => m.value),
+      })),
+    );
+    return ok(buildNamespaceMetrics(withMessages, days, now()));
+  },
+
   async get(_ctx: Ctx, namespace: string, key: string): Promise<Result<WorkspaceMetrics>> {
     const workspace = await store.workspaces.get(namespace, key);
     if (!workspace) {

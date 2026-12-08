@@ -2,7 +2,9 @@ import type {
   CreateWorkspace,
   Message,
   MessageList,
+  Namespace,
   NamespaceList,
+  NamespaceMetrics,
   Problem,
   SessionPage,
   UpdateWorkspace,
@@ -67,6 +69,9 @@ const ws = (ns: string, key?: string) =>
 
 export const api = {
   listNamespaces: () => request<NamespaceList>("GET", "/namespaces?limit=1000"),
+  getNamespace: (ns: string) => request<Namespace>("GET", `/namespaces/${encodeURIComponent(ns)}`),
+  getNamespaceMetrics: (ns: string, days: number) =>
+    request<NamespaceMetrics>("GET", `/namespaces/${encodeURIComponent(ns)}/metrics?days=${days}`),
   listWorkspaces: (ns: string, filter: ListFilter) =>
     request<WorkspaceList>("GET", `${ws(ns)}${listQuery(filter)}`),
   getWorkspace: (ns: string, key: string) => request<Workspace>("GET", ws(ns, key)),
