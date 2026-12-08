@@ -18,6 +18,8 @@ Claiming sets a message's `heartbeatAt`, and `messages.heartbeat` refreshes it. 
 
 When a message finishes (`complete`, or failed as lost), `usage.ts` derives its `usage` from its session events (the lines after its turn marker; the claim stores the log's line count as an internal `sessionOffset`) and the message gets `timings` (queue, run, wall). Box operations (create, hibernate, resume, including failures) are appended to partition `lifecycle/<namespace>/<key>` with their trigger and duration. `core.metrics.get` aggregates both into `WorkspaceMetrics`, including the running/hibernated timeline (`metrics.ts`). An optional `Observer` (`createCore({ observer })`) is told after a message finishes (with its session events) and after a box operation is recorded; `buildSpans` (`spans.ts`) turns session events into timed model, tool and sub-agent spans for it. Core has no OpenTelemetry dependency. See `docs/design/telemetry.md`.
 
+`core.github.token(ctx, ns, key, messageId)` mints a GitHub App installation token for a running message of a namespace with `copilot.githubApp` (`NotFound` without one). App JWTs and installation ids are cached; tokens are revoked best effort when the message finishes. GitHub is called through the injected `fetch`. See "GitHub App tokens" in `docs/design/workspaces-internal.md`.
+
 ## Boundaries
 
 No HTTP or other transport concerns. No reading config or env; dependencies are passed in.

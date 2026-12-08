@@ -21,9 +21,17 @@ type Call = {
   body: string;
 };
 
+const json = (body: unknown) => (_req: IncomingMessage, res: ServerResponse) =>
+  res
+    .writeHead(200, {
+      "content-type": "application/json",
+    })
+    .end(JSON.stringify(body));
+
 /** A fake Workspaces Service: replies from `script` in order, then 204. */
 const fakeService = async (
   script: ((req: IncomingMessage, res: ServerResponse, body: string) => void)[],
+  githubTokens: string[] = [],
 ) => {
   const calls: Call[] = [];
   const server = createServer((req, res) => {
@@ -32,6 +40,19 @@ const fakeService = async (
       body += c;
     });
     req.on("end", () => {
+      // Token fetches are answered from `githubTokens` and not recorded.
+      if (req.url?.endsWith("/github-token")) {
+        const token = githubTokens.length > 1 ? githubTokens.shift() : githubTokens[0];
+        if (token) {
+          json({
+            token,
+            expiresAt: "2026-01-01T01:00:00Z",
+          })(req, res);
+        } else {
+          res.writeHead(404).end();
+        }
+        return;
+      }
       calls.push({
         method: req.method ?? "",
         url: req.url ?? "",
@@ -61,12 +82,6 @@ const message = (text: string): Message => ({
   status: "running",
   createdAt: new Date(0).toISOString(),
 });
-const json = (body: unknown) => (_req: IncomingMessage, res: ServerResponse) =>
-  res
-    .writeHead(200, {
-      "content-type": "application/json",
-    })
-    .end(JSON.stringify(body));
 
 const scratch = join(import.meta.dirname, "../node_modules/.scratch");
 mkdirSync(scratch, {
@@ -86,9 +101,10 @@ const setup = async (
   agentCmd: string | undefined,
   extra: {
     path?: string;
+    githubTokens?: string[];
   } = {},
 ) => {
-  const svc = await fakeService(script);
+  const svc = await fakeService(script, extra.githubTokens);
   const home = tempDir("home-");
   cleanups.push(svc.close, () =>
     rmSync(home, {
@@ -112,6 +128,7 @@ const setup = async (
     workDir: home,
     waitSeconds: 1,
     heartbeatMs: 50,
+    tokenRefreshMs: 100,
     log: () => undefined,
   });
   return {
@@ -330,5 +347,72 @@ describe("agent host", () => {
     expect(await host.step()).toBe(true);
     expect(svc.calls.filter((c) => c.url.endsWith("/result"))).toHaveLength(1);
     expect(existsSync(join(home, ".ws", "current.json"))).toBe(false);
+  });
+
+  it("hands the agent GitHub App credentials via files, refreshes and removes them", async () => {
+    const old = process.env.COPILOT_GITHUB_TOKEN;
+    process.env.COPILOT_GITHUB_TOKEN = "leaked";
+    cleanups.push(() => {
+      process.env.COPILOT_GITHUB_TOKEN = old;
+    });
+    const { svc, host, home } = await setup(
+      [
+        json(message("hi")),
+        json({}),
+      ],
+      [
+        'echo "env=[$COPILOT_GITHUB_TOKEN$GH_TOKEN$GITHUB_TOKEN]"',
+        'echo "askpass=$("$CAPI_OAUTH_TOKEN_ASKPASS")"',
+        'test "$GITHUB_ASKPASS" = "$CAPI_OAUTH_TOKEN_ASKPASS" && echo same',
+        'dir=$(dirname "$GITHUB_ASKPASS")',
+        'stat -c "%a" "$dir" "$dir/token" "$dir/askpass"',
+        'printf "protocol=https\\nhost=github.com\\n\\n" | git credential fill',
+        "sleep 0.4",
+        'echo "refreshed=$("$GITHUB_ASKPASS")"',
+        'echo "dir=$dir"',
+      ].join("; "),
+      {
+        githubTokens: [
+          "ghs_one",
+          "ghs_two",
+        ],
+      },
+    );
+    expect(await host.step()).toBe(true);
+    const result = svc.calls.find((c) => c.url.endsWith("/result"));
+    const answer = (
+      JSON.parse(result?.body ?? "{}") as {
+        answer: string;
+      }
+    ).answer;
+    expect(answer).toContain("env=[]");
+    expect(answer).toContain("askpass=ghs_one");
+    expect(answer).toContain("same");
+    expect(answer).toMatch(/700\n600\n700/);
+    expect(answer).toContain("username=x-access-token\npassword=ghs_one");
+    expect(answer).toContain("refreshed=ghs_two");
+    const dir = /dir=(.*)/.exec(answer)?.[1] ?? "";
+    expect(dir.startsWith(home)).toBe(true);
+    expect(existsSync(dir)).toBe(false);
+  });
+
+  it("keeps the inherited token when the namespace has no GitHub App", async () => {
+    const old = process.env.COPILOT_GITHUB_TOKEN;
+    process.env.COPILOT_GITHUB_TOKEN = "pat";
+    cleanups.push(() => {
+      process.env.COPILOT_GITHUB_TOKEN = old;
+    });
+    const { svc, host } = await setup(
+      [
+        json(message("hi")),
+        json({}),
+      ],
+      'echo "$COPILOT_GITHUB_TOKEN [$GITHUB_ASKPASS]"',
+    );
+    await host.step();
+    const result = svc.calls.find((c) => c.url.endsWith("/result"));
+    expect(JSON.parse(result?.body ?? "{}")).toEqual({
+      answer: "pat []\n",
+    });
   });
 });

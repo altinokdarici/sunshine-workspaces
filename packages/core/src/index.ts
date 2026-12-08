@@ -1,5 +1,6 @@
 import { type BoxRuntime, type BoxSettings, createFakeRuntime } from "@workspaces/box";
 import { createMemoryStore } from "@workspaces/store";
+import { createGithub, type GithubAppDef } from "./github.js";
 import { createLifecycle } from "./lifecycle.js";
 import { createMessages } from "./messages.js";
 import { createMetrics } from "./metrics.js";
@@ -10,6 +11,7 @@ import { createStore, type Store } from "./store.js";
 import { createWorkspaces, wire } from "./workspaces.js";
 
 export type { Ctx } from "./ctx.js";
+export type { GithubAppDef } from "./github.js";
 export type { NamespaceDef } from "./namespaces.js";
 export type { Observer } from "./observer.js";
 export { startReaperLoop } from "./reaper.js";
@@ -35,6 +37,8 @@ export type CoreDeps = {
   stuckAfterMs?: number;
   /** Hooks called after messages finish and box operations are recorded, e.g. for telemetry. */
   observer?: Observer;
+  /** GitHub API client for namespaces with a GitHub App; injectable for tests. */
+  fetch?: typeof fetch;
 };
 
 const fallbackNamespaces: NamespaceDef[] = [
@@ -58,7 +62,8 @@ export const createCore = ({
   pollIntervalMs,
   lostAfterMs,
   stuckAfterMs,
-  observer = {},
+  observer: outer = {},
+  fetch: fetchFn,
 }: CoreDeps = {}) => {
   const defs = new Map(
     namespaces.map((n) => [
@@ -66,6 +71,30 @@ export const createCore = ({
       n,
     ]),
   );
+  const apps = new Map<string, GithubAppDef>();
+  for (const n of namespaces) {
+    if (n.copilot?.githubApp) {
+      apps.set(n.name, n.copilot.githubApp);
+    }
+  }
+  const github = createGithub({
+    store,
+    apps,
+    now,
+    ...(fetchFn
+      ? {
+          fetch: fetchFn,
+        }
+      : {}),
+  });
+  // Revokes a message's GitHub tokens once it finishes, however it finished.
+  const observer: Observer = {
+    ...outer,
+    messageFinished: (info) => {
+      void github.release(info.message.id);
+      outer.messageFinished?.(info);
+    },
+  };
   const fake = createFakeRuntime();
   const runtime = runtimeFor ?? (() => fake);
   const lifecycle = createLifecycle({
@@ -111,6 +140,7 @@ export const createCore = ({
       observer,
     }),
     messages,
+    github,
     metrics: createMetrics({
       store,
       now,

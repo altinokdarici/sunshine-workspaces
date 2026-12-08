@@ -17,7 +17,7 @@ import { startTelemetry } from "@workspaces/telemetry";
 import { type Context, Hono, type Next } from "hono";
 import { matchedRoutes } from "hono/route";
 import { createApp, createInternalApp } from "./app.js";
-import { parseConfig } from "./config.js";
+import { parseConfig, type SecretRef } from "./config.js";
 
 // Off unless an OTLP endpoint is set; then exports traces and metrics over OTLP/HTTP.
 const telemetry = startTelemetry({
@@ -51,6 +51,18 @@ for (const name of [
   }
 }
 
+const readSecret = (ref: SecretRef): string => {
+  if ("file" in ref) {
+    return readFileSync(ref.file, "utf8");
+  }
+  const value = process.env[ref.env];
+  if (!value) {
+    throw new Error(`${ref.env} is not set`);
+  }
+  // Env vars often carry PEMs with literal "\n".
+  return value.replace(/\\n/g, "\n");
+};
+
 const loadNamespaces = (): NamespaceDef[] => {
   const path = process.env.WORKSPACES_CONFIG ?? "./workspaces.config.json";
   if (!existsSync(path)) {
@@ -77,7 +89,7 @@ const loadNamespaces = (): NamespaceDef[] => {
   } catch (e) {
     throw new Error(`Could not read workspaces config ${path}: ${(e as Error).message}`);
   }
-  return parseConfig(raw);
+  return parseConfig(raw, readSecret);
 };
 
 const namespaces = (() => {

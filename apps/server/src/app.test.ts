@@ -285,6 +285,15 @@ describe("messages", () => {
     expect(envs[0]?.WORKSPACES_TOKEN).toMatch(/.{20,}/);
   });
 
+  it("guards github-token with the box token and 404s without a GitHub App", async () => {
+    const { agent } = await setup();
+    const path = "/messages/m1/github-token";
+    expect((await agent("GET", path, undefined, "wrong")).status).toBe(401);
+    const res = await agent("GET", path);
+    expect(res.status).toBe(404);
+    expect(res.headers.get("content-type")).toBe("application/problem+json");
+  });
+
   it("queues, claims and completes messages in order", async () => {
     const { app, agent } = await setup();
     const first = await post(app, "/api/v1/namespaces/default/workspaces/w/messages", {

@@ -3,7 +3,8 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { open, stat } from "node:fs/promises";
 import { join } from "node:path";
-import type { Message, MessageResult } from "@workspaces/contract";
+import type { GithubToken, Message, MessageResult } from "@workspaces/contract";
+import { refreshToken, writeCredentials } from "./credentials.js";
 
 export type HostOptions = {
   /** Base URL of the Workspaces Service as reachable from the box. */
@@ -21,6 +22,12 @@ export type HostOptions = {
   waitSeconds?: number;
   shipIntervalMs?: number;
   heartbeatMs?: number;
+  /** Where per-message GitHub credentials live. Defaults to `<copilotHome>/workspaces-credentials`. */
+  credentialsDir?: string;
+  /** How often a running message's GitHub token is refreshed (default 45 min). */
+  tokenRefreshMs?: number;
+  /** First retry delay after a failed refresh (default 30 s), doubling up to 5 min. */
+  tokenRetryMs?: number;
   log?: (line: string) => void;
   signal?: AbortSignal;
 };
@@ -37,6 +44,9 @@ const CHUNK = 1024 * 1024;
 const SHIP_INTERVAL_MS = 2000;
 /** How often a running turn tells the service it is still alive. */
 const HEARTBEAT_MS = 30_000;
+const TOKEN_REFRESH_MS = 45 * 60_000;
+const TOKEN_RETRY_MS = 30_000;
+const TOKEN_RETRY_MAX_MS = 5 * 60_000;
 
 export const RESTARTED_ERROR = "lost: the agent host restarted during the turn";
 
@@ -53,15 +63,21 @@ const run = (
   file: string,
   args: string[],
   cwd: string,
-  env: Record<string, string> = {},
+  env: Record<string, string | undefined> = {},
 ): Promise<Outcome> =>
   new Promise((resolve) => {
+    const merged: Record<string, string | undefined> = {
+      ...process.env,
+      ...env,
+    };
+    for (const [name, value] of Object.entries(merged)) {
+      if (value === undefined) {
+        delete merged[name];
+      }
+    }
     const child = spawn(file, args, {
       cwd,
-      env: {
-        ...process.env,
-        ...env,
-      },
+      env: merged,
       stdio: [
         "ignore",
         "pipe",
@@ -138,7 +154,10 @@ export const createAgentHost = (opts: HostOptions) => {
   };
 
   /** Runs the agent for one prompt. Copilot CLI resumes the same session across turns. */
-  const runAgent = async (text: string): Promise<Outcome> => {
+  const runAgent = async (
+    text: string,
+    env: Record<string, string | undefined>,
+  ): Promise<Outcome> => {
     if (opts.agentCmd) {
       return run(
         "sh",
@@ -150,6 +169,7 @@ export const createAgentHost = (opts: HostOptions) => {
         ],
         opts.workDir,
         {
+          ...env,
           WORKSPACES_SESSION_ID: sessionId,
           COPILOT_HOME: opts.copilotHome,
         },
@@ -176,6 +196,7 @@ export const createAgentHost = (opts: HostOptions) => {
             ]),
       ],
       opts.workDir,
+      env,
     );
     if (!started && outcome.exitCode === 0) {
       mkdirSync(opts.copilotHome, {
@@ -223,6 +244,48 @@ export const createAgentHost = (opts: HostOptions) => {
       throw new Error(`result: ${res.status} ${await res.text()}`);
     }
     return true;
+  };
+
+  /** The message's GitHub App token, or `undefined` when the namespace has no app (404). */
+  const githubToken = async (id: string): Promise<string | undefined> => {
+    const res = await fetch(`${base}/messages/${encodeURIComponent(id)}/github-token`, {
+      headers,
+    });
+    if (res.status === 404) {
+      return undefined;
+    }
+    if (!res.ok) {
+      throw new Error(`github-token: ${res.status} ${await res.text()}`);
+    }
+    const { token } = (await res.json()) as Partial<GithubToken>;
+    if (typeof token !== "string" || !token) {
+      throw new Error("github-token: no token in response");
+    }
+    return token;
+  };
+
+  /** Refreshes the token file until `signal` aborts, backing off on failure. */
+  const keepFresh = async (id: string, dir: string, signal: AbortSignal) => {
+    let delay = opts.tokenRefreshMs ?? TOKEN_REFRESH_MS;
+    let backoff = opts.tokenRetryMs ?? TOKEN_RETRY_MS;
+    for (;;) {
+      await sleep(delay, signal);
+      if (signal.aborted) {
+        return;
+      }
+      try {
+        const token = await githubToken(id);
+        if (token) {
+          refreshToken(dir, token);
+        }
+        delay = opts.tokenRefreshMs ?? TOKEN_REFRESH_MS;
+        backoff = opts.tokenRetryMs ?? TOKEN_RETRY_MS;
+      } catch (e) {
+        log(`github token refresh failed (${(e as Error).message}); retrying in ${backoff}ms`);
+        delay = backoff;
+        backoff = Math.min(backoff * 2, TOKEN_RETRY_MAX_MS);
+      }
+    }
   };
 
   const heartbeat = async (id: string) => {
@@ -369,7 +432,33 @@ export const createAgentHost = (opts: HostOptions) => {
           shipping = false;
         });
     }, opts.shipIntervalMs ?? SHIP_INTERVAL_MS);
-    const outcome = await runAgent(message.text);
+    const credentials = join(
+      opts.credentialsDir ?? join(opts.copilotHome, "workspaces-credentials"),
+      message.id,
+    );
+    const stopRefresh = new AbortController();
+    let outcome: Outcome;
+    try {
+      const token = await githubToken(message.id);
+      let env: Record<string, string | undefined> = {};
+      if (token) {
+        env = writeCredentials(credentials, token);
+        void keepFresh(message.id, credentials, stopRefresh.signal);
+      }
+      outcome = await runAgent(message.text, env);
+    } catch (e) {
+      outcome = {
+        exitCode: 1,
+        stdout: "",
+        stderr: (e as Error).message,
+      };
+    } finally {
+      stopRefresh.abort();
+      rmSync(credentials, {
+        recursive: true,
+        force: true,
+      });
+    }
     clearInterval(timer);
     clearInterval(beat);
     while (shipping) {

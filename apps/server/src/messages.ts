@@ -107,6 +107,20 @@ export const internalRoutes = (core: Core) => {
     return result.ok ? c.body(null, 204) : coreError(c, result.error);
   });
 
+  app.get(`${base}/messages/:id/github-token`, async (c) => {
+    const result = await core.github.token(
+      ctxOf(c),
+      c.req.param("ns"),
+      c.req.param("key"),
+      c.req.param("id"),
+    );
+    return result.ok
+      ? c.json(result.value, 200, {
+          "cache-control": "no-store",
+        })
+      : coreError(c, result.error);
+  });
+
   app.post(`${base}/messages/:id/result`, async (c) => {
     const body = MessageResult.safeParse(await c.req.json().catch(() => ({})));
     if (!body.success) {
