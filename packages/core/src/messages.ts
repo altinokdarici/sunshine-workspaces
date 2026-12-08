@@ -12,6 +12,7 @@ import {
 import type { Ctx } from "./ctx.js";
 import { newId } from "./ids.js";
 import { touch } from "./lifecycle.js";
+import { notify, type Observer } from "./observer.js";
 import { redactLine } from "./redact.js";
 import { err, ok, type Result } from "./result.js";
 import type { Store, StoredMessage, Versioned } from "./store.js";
@@ -26,6 +27,7 @@ export type MessagesDeps = {
   lostAfterMs?: number;
   /** Called after a message is queued, e.g. to wake a hibernated box. */
   onQueued?: (namespace: string, key: string) => void;
+  observer?: Observer;
 };
 
 export const LOST_ERROR = `${LOST_PREFIX} the agent stopped responding`;
@@ -83,6 +85,7 @@ export const createMessages = ({
   pollIntervalMs = 250,
   lostAfterMs = 120_000,
   onQueued,
+  observer,
 }: MessagesDeps) => {
   const exists = async (namespace: string, key: string) =>
     (await store.workspaces.get(namespace, key)) !== undefined;
@@ -168,18 +171,40 @@ export const createMessages = ({
     namespace: string,
     key: string,
     message: StoredMessage,
-  ): Promise<StoredMessage> => {
-    const usage = buildUsage(await eventsOf(namespace, key, message));
+  ): Promise<{
+    message: StoredMessage;
+    events: SessionEvent[];
+  }> => {
+    const events = await eventsOf(namespace, key, message);
+    const usage = buildUsage(events);
     return {
-      ...message,
-      timings: timingsOf(message),
-      ...(usage
-        ? {
-            usage,
-          }
-        : {}),
+      events,
+      message: {
+        ...message,
+        timings: timingsOf(message),
+        ...(usage
+          ? {
+              usage,
+            }
+          : {}),
+      },
     };
   };
+
+  const finished = (
+    namespace: string,
+    key: string,
+    message: StoredMessage,
+    events: SessionEvent[],
+  ) =>
+    notify(() =>
+      observer?.messageFinished?.({
+        namespace,
+        key,
+        message: wireMessage(message),
+        events,
+      }),
+    );
 
   return {
     async send(
@@ -342,7 +367,7 @@ export const createMessages = ({
               if (m.value.status !== "running" || seen > cutoff) {
                 continue;
               }
-              const message = await finish(namespace, workspace.key, {
+              const { message, events } = await finish(namespace, workspace.key, {
                 ...m.value,
                 status: "failed",
                 error: LOST_ERROR,
@@ -350,6 +375,7 @@ export const createMessages = ({
               });
               if (await store.messages.update(namespace, workspace.key, message, m.etag)) {
                 failed++;
+                finished(namespace, workspace.key, message, events);
               }
             }
           }
@@ -384,7 +410,7 @@ export const createMessages = ({
       if (existing.value.status !== "running") {
         return err("Conflict", `Message '${id}' is ${existing.value.status}, not running`);
       }
-      const message = await finish(namespace, key, {
+      const { message, events } = await finish(namespace, key, {
         ...existing.value,
         ...("answer" in result
           ? {
@@ -401,6 +427,7 @@ export const createMessages = ({
         return err("Conflict", `Message '${id}' was modified concurrently`);
       }
       await touch(store, now, namespace, key);
+      finished(namespace, key, message, events);
       return ok(wireMessage(message));
     },
   };

@@ -14,6 +14,7 @@ HTTP server for the Workspaces Service. A thin Hono layer around `@workspaces/co
 - `COPILOT_GITHUB_TOKEN`, `WORKSPACES_AGENT_CMD`: passed through to every box when set. **Temporary** until per-workspace credentials exist.
 - `WORKSPACES_REAPER_INTERVAL_MS` (30000): how often the reaper sweeps; it also sweeps once at startup and stops cleanly on SIGTERM/SIGINT.
 - `WORKSPACES_LOST_AFTER_MS` (120000): a running message with no heartbeat for this long is failed as lost.
+- `OTEL_EXPORTER_OTLP_ENDPOINT`: OTLP/HTTP endpoint (e.g. `http://localhost:4318`). When set, traces and metrics are exported there (see `docs/design/telemetry.md`); otherwise OpenTelemetry is off. `OTEL_SERVICE_NAME` (`workspaces`).
 - `WORKSPACES_WEB_ROOT` (`apps/web/dist/public`): built web UI, served at `/`. Paths outside `/api` that match no file fall back to `index.html` for client routing.
 
 ## Namespaces config

@@ -278,3 +278,39 @@ describe("lost messages", () => {
     });
   });
 });
+
+describe("observer", () => {
+  it("is told about finished messages and box operations, and can't break them", async () => {
+    const seen: string[] = [];
+    const core = createCore({
+      namespaces,
+      observer: {
+        messageFinished: ({ message, events }) => {
+          seen.push(`message ${message.status} ${events.length}`);
+          throw new Error("observer bug");
+        },
+        lifecycleRecorded: ({ event }) => {
+          seen.push(`lifecycle ${event.kind}`);
+        },
+      },
+    });
+    await core.workspaces.create(ctx, "n", "w", {});
+    const sent = await core.messages.send(ctx, "n", "w", {
+      text: "hi",
+    });
+    await core.messages.next(ctx, "n", "w", 0);
+    await core.messages.appendEvents(ctx, "n", "w", [
+      JSON.stringify({
+        type: "assistant.turn_start",
+      }),
+    ]);
+    const done = await core.messages.complete(ctx, "n", "w", sent.ok ? sent.value.id : "", {
+      answer: "a",
+    });
+    expect(done.ok).toBe(true);
+    expect(seen).toEqual([
+      "lifecycle create",
+      "message done 1",
+    ]);
+  });
+});

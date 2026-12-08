@@ -8,3 +8,4 @@ catalog:
   "vitest": ^4.1.12
 allowBuilds:
   esbuild: true
+  protobufjs: false

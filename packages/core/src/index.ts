@@ -4,6 +4,7 @@ import { createLifecycle } from "./lifecycle.js";
 import { createMessages } from "./messages.js";
 import { createMetrics } from "./metrics.js";
 import { createNamespaces, type NamespaceDef } from "./namespaces.js";
+import type { Observer } from "./observer.js";
 import { createReaper } from "./reaper.js";
 import { createStore, type Store } from "./store.js";
 import { createWorkspaces, wire } from "./workspaces.js";
@@ -13,6 +14,7 @@ export type { Lifecycle, LifecycleReport } from "./lifecycle.js";
 export { LOST_ERROR } from "./messages.js";
 export { boxTimeline, buildWorkspaceMetrics } from "./metrics.js";
 export type { NamespaceDef } from "./namespaces.js";
+export type { Observer } from "./observer.js";
 export {
   type Reaper,
   type ReaperLoopOptions,
@@ -20,6 +22,7 @@ export {
   startReaperLoop,
 } from "./reaper.js";
 export type { CoreError, Result } from "./result.js";
+export { buildSpans, type EventSpan } from "./spans.js";
 export type { Store, StoredMessage, StoredWorkspace, Versioned } from "./store.js";
 export { createStore } from "./store.js";
 export { buildUsage, parseEvent, type SessionEvent, toolFailed } from "./usage.js";
@@ -39,6 +42,8 @@ export type CoreDeps = {
   lostAfterMs?: number;
   /** A workspace hibernating or resuming for this long is retried by the reaper (default 5 min). */
   stuckAfterMs?: number;
+  /** Hooks called after messages finish and box operations are recorded, e.g. for telemetry. */
+  observer?: Observer;
 };
 
 const fallbackNamespaces: NamespaceDef[] = [
@@ -62,6 +67,7 @@ export const createCore = ({
   pollIntervalMs,
   lostAfterMs,
   stuckAfterMs,
+  observer = {},
 }: CoreDeps = {}) => {
   const defs = new Map(
     namespaces.map((n) => [
@@ -77,6 +83,7 @@ export const createCore = ({
     defs,
     runtimeFor: runtime,
     wire,
+    observer,
     ...(stuckAfterMs === undefined
       ? {}
       : {
@@ -87,6 +94,7 @@ export const createCore = ({
     store,
     now,
     onQueued: lifecycle.wake,
+    observer,
     ...(pollIntervalMs === undefined
       ? {}
       : {
@@ -109,6 +117,7 @@ export const createCore = ({
       defs,
       runtimeFor: runtime,
       boxEnv,
+      observer,
     }),
     messages,
     metrics: createMetrics({

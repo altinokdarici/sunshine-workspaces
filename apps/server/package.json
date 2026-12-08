@@ -19,6 +19,7 @@
     "@workspaces/core": "workspace:*",
     "@workspaces/store": "workspace:*",
     "@workspaces/store-sqlite": "workspace:*",
+    "@workspaces/telemetry": "workspace:*",
     "hono": "^4.13.23",
     "zod": "catalog:"
   }

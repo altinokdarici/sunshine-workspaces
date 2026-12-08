@@ -165,7 +165,10 @@ The service derives per-message usage (tokens, AI credits, premium requests,
 model and tool calls) from the Copilot session events the agent host already
 ships, and records every box operation (create, hibernate, resume) with its
 duration. Both are stored with the workspace and served by
-`GET …/workspaces/{key}/metrics`; the Web UI reads only that. See
+`GET …/workspaces/{key}/metrics`; the Web UI reads only that. When
+`OTEL_EXPORTER_OTLP_ENDPOINT` is set, the service also exports traces
+(requests, core calls, messages with their model and tool calls, box
+operations) and metrics over OTLP; logs are JSON with `trace_id`. See
 [telemetry.md](telemetry.md).
 
 ### Responsibility summary

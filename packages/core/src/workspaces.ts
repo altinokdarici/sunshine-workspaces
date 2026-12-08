@@ -12,6 +12,7 @@ import { durationMs } from "./duration.js";
 import { recordLifecycle } from "./lifecycle.js";
 import { newBoxToken } from "./messages.js";
 import type { NamespaceDef } from "./namespaces.js";
+import type { Observer } from "./observer.js";
 import { err, ok, type Result } from "./result.js";
 import type { Store, StoredWorkspace } from "./store.js";
 
@@ -23,6 +24,7 @@ export type WorkspacesDeps = {
   runtimeFor: (box: BoxSettings) => BoxRuntime;
   /** Extra env for every box (e.g. `WORKSPACES_URL`). */
   boxEnv: Record<string, string>;
+  observer?: Observer;
 };
 
 export const wire = ({
@@ -58,7 +60,14 @@ const parseLabels = (pairs: string[] = []) =>
 const expiresAt = (lastActiveAt: string, ttl: string) =>
   new Date(Date.parse(lastActiveAt) + durationMs(ttl)).toISOString();
 
-export const createWorkspaces = ({ store, now, defs, runtimeFor, boxEnv }: WorkspacesDeps) => ({
+export const createWorkspaces = ({
+  store,
+  now,
+  defs,
+  runtimeFor,
+  boxEnv,
+  observer,
+}: WorkspacesDeps) => ({
   async create(
     _ctx: Ctx,
     namespace: string,
@@ -115,7 +124,18 @@ export const createWorkspaces = ({ store, now, defs, runtimeFor, boxEnv }: Works
       await runtime.destroy(boxRef).catch(() => undefined);
       return err("Conflict", `Workspace '${key}' already exists`);
     }
-    await recordLifecycle(store, now, namespace, key, "create", "api", createdAt);
+    await recordLifecycle(
+      {
+        store,
+        now,
+        observer,
+      },
+      namespace,
+      key,
+      "create",
+      "api",
+      createdAt,
+    );
     return ok(workspace);
   },
 
