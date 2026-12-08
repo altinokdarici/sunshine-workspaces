@@ -12,9 +12,18 @@ import {
 import { createCore, createStore, type NamespaceDef, startReaperLoop } from "@workspaces/core";
 import { type Backend, createMemoryStore } from "@workspaces/store";
 import { createSqliteStore } from "@workspaces/store-sqlite";
-import { Hono } from "hono";
+import { startTelemetry } from "@workspaces/telemetry";
+import { type Context, Hono, type Next } from "hono";
+import { matchedRoutes } from "hono/route";
 import { createApp, createInternalApp } from "./app.js";
 import { parseConfig } from "./config.js";
+
+// Off unless an OTLP endpoint is set; then exports traces and metrics over OTLP/HTTP.
+const telemetry = startTelemetry({
+  endpoint: process.env.OTEL_EXPORTER_OTLP_ENDPOINT,
+  serviceName: process.env.OTEL_SERVICE_NAME ?? "workspaces",
+});
+const { log } = telemetry;
 
 const port = Number(process.env.WORKSPACES_PORT ?? 8080);
 const hostname = process.env.WORKSPACES_HOST ?? "127.0.0.1";
@@ -44,7 +53,7 @@ for (const name of [
 const loadNamespaces = (): NamespaceDef[] => {
   const path = process.env.WORKSPACES_CONFIG ?? "./workspaces.config.json";
   if (!existsSync(path)) {
-    console.log(`no config at ${path}; using a single 'default' namespace`);
+    log("info", `no config at ${path}; using a single 'default' namespace`);
     return parseConfig({
       namespaces: {
         default: {
@@ -74,7 +83,7 @@ const namespaces = (() => {
   try {
     return loadNamespaces();
   } catch (e) {
-    console.error((e as Error).message);
+    log("error", (e as Error).message);
     process.exit(1);
   }
 })();
@@ -128,21 +137,40 @@ const core = createCore({
   store: createStore(openBackend()),
   boxEnv,
   lostAfterMs: Number(process.env.WORKSPACES_LOST_AFTER_MS ?? 120_000),
+  observer: telemetry.observer,
 });
+const tracedCore = telemetry.traceCore(core);
+
+const traced = (c: Context, next: Next) =>
+  telemetry.traceRequest(
+    {
+      method: c.req.method,
+      path: c.req.path,
+      // The first handler, not middleware or the static catch-all.
+      route: () => matchedRoutes(c).find((r) => r.method !== "ALL")?.path ?? c.req.path,
+    },
+    async () => {
+      await next();
+      return c.res.status;
+    },
+  );
 
 // Sweeps once now (e.g. messages lost while the service was down), then on an interval.
 const reaper = startReaperLoop(core.reaper, {
   intervalMs: Number(process.env.WORKSPACES_REAPER_INTERVAL_MS ?? 30_000),
-  log: (line) => console.log(line),
+  log: (line) => log("info", line),
 });
 
 const webRoot =
   process.env.WORKSPACES_WEB_ROOT ??
   fileURLToPath(new URL("../../web/dist/public", import.meta.url));
 
-const app = new Hono().route("/", createApp(core));
+const app = new Hono()
+  .use("/api/*", traced)
+  .use("/internal/*", traced)
+  .route("/", createApp(tracedCore));
 if (!internalHost) {
-  app.route("/", createInternalApp(core));
+  app.route("/", createInternalApp(tracedCore));
 }
 app
   .use("*", async (c, next) =>
@@ -170,7 +198,9 @@ const servers = [
       hostname,
     },
     (info) => {
-      console.log(`workspaces listening on http://${info.address}:${info.port}`);
+      log("info", `workspaces listening on http://${info.address}:${info.port}`, {
+        otel: telemetry.enabled,
+      });
     },
   ),
 ];
@@ -179,20 +209,21 @@ if (internalHost) {
   servers.push(
     serve(
       {
-        fetch: createInternalApp(core).fetch,
+        fetch: new Hono().use("*", traced).route("/", createInternalApp(tracedCore)).fetch,
         port: internalPort,
         hostname: internalHost,
       },
       (info) => {
-        console.log(`internal API listening on http://${info.address}:${info.port}`);
+        log("info", `internal API listening on http://${info.address}:${info.port}`);
       },
     ),
   );
 }
-console.log(`boxes reach the internal API at ${internalUrl}`);
+log("info", `boxes reach the internal API at ${internalUrl}`);
 
 const shutdown = async () => {
   await reaper.stop();
+  await telemetry.shutdown().catch(() => undefined);
   for (const server of servers) {
     server.close();
   }

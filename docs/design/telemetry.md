@@ -113,3 +113,55 @@ The Metrics tab, top to bottom:
 States: a skeleton (`aria-busy`) while loading, `Could not load metrics: …`
 without data, `Refresh failed: …` above stale data, and an info banner when no
 message has usage yet. A missing value renders `—`, never `0`.
+
+## OpenTelemetry export
+
+Optional, for operators. Off unless `OTEL_EXPORTER_OTLP_ENDPOINT` is set
+(OTLP/HTTP, e.g. `http://localhost:4318`; `OTEL_SERVICE_NAME` defaults to
+`workspaces`). `packages/telemetry` starts the standard Node SDK there, and
+`apps/server/src/main.ts` wires it. Nothing reads telemetry back: the UI and
+API use only the store. There is no OTLP relay and no Copilot OTel export;
+everything comes from the service itself and the stored session events.
+
+Core knows nothing of OpenTelemetry. It calls an optional `Observer`
+(`messageFinished` with the message and its session events,
+`lifecycleRecorded` with the box operation) after the record is stored;
+observer errors are swallowed.
+
+**Spans**
+
+- `GET /api/v1/…/:key/metrics` and the other routes: one server span per
+  request on `/api` and `/internal`, named by Hono route.
+- `core.<group>.<fn>`: one span per core call made by the HTTP layer; a
+  `{ ok: false }` result marks it as an error.
+- `message`: a root span per finished message, `createdAt → finishedAt`,
+  with children `queue` (until claimed) and `run` (claimed → result). Under
+  `run`, `buildSpans` (`packages/core/src/spans.ts`) rebuilds operations from
+  event timestamps: `chat <model>` per `session.usage_record` (ending at the
+  record, starting `duration` earlier), `execute_tool <name>` per tool call
+  (failed when `success` is false or the exit code is non-zero), and
+  `invoke_agent <name>` per sub-agent, with its tools and model calls nested
+  under it by `parentToolCallId`. Attributes follow the GenAI conventions
+  (`gen_ai.request.model`, `gen_ai.usage.*`, `gen_ai.tool.name`).
+- `box.create`, `box.hibernate`, `box.resume`: a root span per box
+  operation, with trigger and outcome.
+
+**Metrics** (all with `workspaces.namespace`)
+
+| Name | Type | Attributes |
+| --- | --- | --- |
+| `workspaces.messages` | counter | `outcome` (done, failed, lost, aborted) |
+| `workspaces.message.duration` | histogram (s) | `outcome` |
+| `workspaces.message.queue.duration` | histogram (s) | |
+| `gen_ai.client.token.usage` | counter | `gen_ai.request.model`, `gen_ai.token.type` (input, output, cache_read) |
+| `workspaces.ai_credits` | counter | `gen_ai.request.model` |
+| `workspaces.tool.calls` | counter | `gen_ai.tool.name`, `outcome` |
+| `workspaces.box.operation.duration` | histogram (s) | `workspaces.box.operation` (create = cold start, hibernate, resume), `workspaces.box.trigger`, `outcome` |
+
+Workspace keys are span attributes only, never metric attributes, to keep
+cardinality bounded.
+
+**Logs.** The server writes one JSON object per line to stdout (stderr for
+warnings and errors) with `time`, `level`, `msg`, and `trace_id`/`span_id`
+when a span is active. `message finished` and `box <kind>` lines carry the
+trace id of their span, so a log line leads to its trace.

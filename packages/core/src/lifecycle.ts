@@ -1,9 +1,15 @@
 import type { BoxRuntime, BoxSettings } from "@workspaces/box";
-import type { LifecycleKind, LifecycleTrigger, Workspace } from "@workspaces/contract";
+import type {
+  LifecycleEvent,
+  LifecycleKind,
+  LifecycleTrigger,
+  Workspace,
+} from "@workspaces/contract";
 import type { Ctx } from "./ctx.js";
 import { durationMs } from "./duration.js";
 import { newId } from "./ids.js";
 import { DEFAULT_IDLE_TIMEOUT, type NamespaceDef } from "./namespaces.js";
+import { notify, type Observer } from "./observer.js";
 import { err, ok, type Result } from "./result.js";
 import type { Store, StoredWorkspace } from "./store.js";
 
@@ -15,6 +21,7 @@ export type LifecycleDeps = {
   /** How long a workspace may sit in hibernating or resuming before the reaper retries. */
   stuckAfterMs?: number;
   wire: (workspace: StoredWorkspace) => Workspace;
+  observer?: Observer;
 };
 
 export type LifecycleReport = {
@@ -47,8 +54,15 @@ export const touch = async (store: Store, now: () => Date, namespace: string, ke
 
 /** Appends a finished box operation to the workspace's lifecycle log. */
 export const recordLifecycle = async (
-  store: Store,
-  now: () => Date,
+  {
+    store,
+    now,
+    observer,
+  }: {
+    store: Store;
+    now: () => Date;
+    observer?: Observer | undefined;
+  },
   namespace: string,
   key: string,
   kind: LifecycleKind,
@@ -58,7 +72,7 @@ export const recordLifecycle = async (
 ) => {
   const end = now();
   const start = startedAt ?? end.toISOString();
-  await store.lifecycle.append(namespace, key, {
+  const event: LifecycleEvent = {
     id: newId(end),
     kind,
     trigger,
@@ -71,7 +85,15 @@ export const recordLifecycle = async (
       : {
           error: (error as Error).message ?? String(error),
         }),
-  });
+  };
+  await store.lifecycle.append(namespace, key, event);
+  notify(() =>
+    observer?.lifecycleRecorded?.({
+      namespace,
+      key,
+      event,
+    }),
+  );
 };
 
 /**
@@ -86,6 +108,7 @@ export const createLifecycle = ({
   runtimeFor,
   stuckAfterMs = 5 * 60_000,
   wire,
+  observer,
 }: LifecycleDeps) => {
   const inflight = new Set<Promise<unknown>>();
   const track = <T>(p: Promise<T>) => {
@@ -152,7 +175,20 @@ export const createLifecycle = ({
     kind: LifecycleKind,
     trigger: LifecycleTrigger,
     error?: unknown,
-  ) => recordLifecycle(store, now, namespace, w.key, kind, trigger, w.stateSince, error);
+  ) =>
+    recordLifecycle(
+      {
+        store,
+        now,
+        observer,
+      },
+      namespace,
+      w.key,
+      kind,
+      trigger,
+      w.stateSince,
+      error,
+    );
 
   const finishHibernate = async (
     namespace: string,
