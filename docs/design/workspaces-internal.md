@@ -20,7 +20,8 @@ How the Workspaces Service is built inside. For the components around it, see
   typed errors (`NotFound`, `Conflict`, …). The core knows nothing about HTTP.
 - **Domain**: Namespaces (declared in config, read-only), Workspaces and
   the per-workspace Inbox (planned).
-- **Runtime** (Orchestrator, Reaper and Agent channel are planned):
+- **Runtime** (Orchestrator and Agent channel are planned; the Reaper fails
+  lost messages today):
   - **Orchestrator**: one loop per workspace with a single owner (a lease):
     wake the box, deliver the message, collect the output, and hibernate when
     idle.
@@ -94,8 +95,37 @@ Boxes call `/internal/v1/namespaces/{ns}/workspaces/{key}/…` with
   Lines of type `workspaces.turn` from the box are rejected: the service itself
   appends `{type:"workspaces.turn", messageId, ts}` when it claims a message,
   so every turn's events follow its marker.
+- `POST messages/{id}/heartbeat` (every 30 s while a turn runs) sets the
+  message's `heartbeatAt` (claiming sets it too); `409` if it is not running.
 - `POST messages/{id}/result` with `{answer}` or `{error}` marks it `done` or
-  `failed` (`409` if it is not running).
+  `failed`. Posting the same result again returns `200` (the host retries
+  after a lost reply); any other result for a finished message, e.g. one
+  already failed as lost, returns `409`.
+
+## Re-attach after a restart
+
+The agent host is the box's main process, so if it dies its agent dies too.
+Nothing about a turn is kept in service memory; it is all in the store.
+
+- **Lost turns.** The reaper's `sweepLostMessages` fails every running message
+  whose `heartbeatAt` (or `startedAt`) is older than 2 minutes with
+  `lost: the agent stopped responding`. It runs once at server start, then
+  every 30 s (`WORKSPACES_REAPER_INTERVAL_MS`, `WORKSPACES_LOST_AFTER_MS`). It
+  only scans namespaces in config, and every write is an etag CAS, so many
+  processes can sweep at once.
+- **Agent host restart.** The host writes `/work/.ws/current.json`
+  (`{messageId}`) before it starts a turn and removes it once the result is
+  posted. When `messages/next` re-delivers that same running message after a
+  restart, the agent for it is gone, so the host ships any remaining events and
+  posts `lost: the agent host restarted during the turn` instead of running
+  the prompt again, then carries on. The events offset (`/work/.ws/events-offset`)
+  is on disk too, so shipping resumes where it stopped. A restart between the
+  claim and writing `current.json` re-runs the prompt.
+- **Service restart.** The host's long-poll, events and result posts retry
+  with backoff (up to 30 s) until the service answers, so a turn that finishes
+  while the service is down is reported when it comes back. Heartbeats missed
+  in the meantime only matter if the outage outlasts the 2-minute window; then
+  the late result gets `409`, which the host logs and drops.
 
 The box token is 32 random bytes made at workspace create. Only its sha256 is
 stored on the workspace record. A token only authorizes its own workspace;

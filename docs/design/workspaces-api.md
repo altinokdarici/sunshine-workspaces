@@ -200,9 +200,10 @@ at a time and reports the answer.
     text: string;
     status: "queued" | "running" | "done" | "failed";
     answer?: string;      // when done
-    error?: string;       // when failed
+    error?: string;       // when failed; "lost: …" if the agent went away mid-turn
     createdAt: string;
     startedAt?: string;
+    heartbeatAt?: string; // last sign of life from the agent while running
     finishedAt?: string;
   }[];
 }

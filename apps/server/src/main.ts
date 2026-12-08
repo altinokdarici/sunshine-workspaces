@@ -9,7 +9,7 @@ import {
   DEFAULT_SOCKET_PATH,
   DockerBoxSettings,
 } from "@workspaces/box-docker";
-import { createCore, createStore, type NamespaceDef } from "@workspaces/core";
+import { createCore, createStore, type NamespaceDef, startReaperLoop } from "@workspaces/core";
 import { type Backend, createMemoryStore } from "@workspaces/store";
 import { createSqliteStore } from "@workspaces/store-sqlite";
 import { Hono } from "hono";
@@ -127,6 +127,13 @@ const core = createCore({
   runtimeFor,
   store: createStore(openBackend()),
   boxEnv,
+  lostAfterMs: Number(process.env.WORKSPACES_LOST_AFTER_MS ?? 120_000),
+});
+
+// Sweeps once now (e.g. messages lost while the service was down), then on an interval.
+const reaper = startReaperLoop(core.reaper, {
+  intervalMs: Number(process.env.WORKSPACES_REAPER_INTERVAL_MS ?? 30_000),
+  log: (line) => console.log(line),
 });
 
 const webRoot =
@@ -155,27 +162,45 @@ app
     }),
   );
 
-serve(
-  {
-    fetch: app.fetch,
-    port,
-    hostname,
-  },
-  (info) => {
-    console.log(`workspaces listening on http://${info.address}:${info.port}`);
-  },
-);
-
-if (internalHost) {
+const servers = [
   serve(
     {
-      fetch: createInternalApp(core).fetch,
-      port: internalPort,
-      hostname: internalHost,
+      fetch: app.fetch,
+      port,
+      hostname,
     },
     (info) => {
-      console.log(`internal API listening on http://${info.address}:${info.port}`);
+      console.log(`workspaces listening on http://${info.address}:${info.port}`);
     },
+  ),
+];
+
+if (internalHost) {
+  servers.push(
+    serve(
+      {
+        fetch: createInternalApp(core).fetch,
+        port: internalPort,
+        hostname: internalHost,
+      },
+      (info) => {
+        console.log(`internal API listening on http://${info.address}:${info.port}`);
+      },
+    ),
   );
 }
 console.log(`boxes reach the internal API at ${internalUrl}`);
+
+const shutdown = async () => {
+  await reaper.stop();
+  for (const server of servers) {
+    server.close();
+  }
+  process.exit(0);
+};
+for (const signal of [
+  "SIGTERM",
+  "SIGINT",
+] as const) {
+  process.once(signal, () => void shutdown());
+}

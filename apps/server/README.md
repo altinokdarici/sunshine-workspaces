@@ -12,6 +12,8 @@ HTTP server for the Workspaces Service. A thin Hono layer around `@workspaces/co
 - `WORKSPACES_INTERNAL_URL` (`http://host.docker.internal:<internal port>`): the service URL as boxes reach it, passed to each box as `WORKSPACES_URL`.
 - `WORKSPACES_INTERNAL_HOST`, `WORKSPACES_INTERNAL_PORT` (port + 1): when the host is set, the internal (agent host) API gets its own listener there, e.g. the docker0 address. Otherwise it shares the public listener.
 - `COPILOT_GITHUB_TOKEN`, `WORKSPACES_AGENT_CMD`: passed through to every box when set. **Temporary** until per-workspace credentials exist.
+- `WORKSPACES_REAPER_INTERVAL_MS` (30000): how often the reaper sweeps; it also sweeps once at startup and stops cleanly on SIGTERM/SIGINT.
+- `WORKSPACES_LOST_AFTER_MS` (120000): a running message with no heartbeat for this long is failed as lost.
 - `WORKSPACES_WEB_ROOT` (`apps/web/dist/public`): built web UI, served at `/`. Paths outside `/api` that match no file fall back to `index.html` for client routing.
 
 ## Namespaces config

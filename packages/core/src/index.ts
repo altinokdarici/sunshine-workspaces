@@ -2,11 +2,19 @@ import { type BoxRuntime, type BoxSettings, createFakeRuntime } from "@workspace
 import { createMemoryStore } from "@workspaces/store";
 import { createMessages } from "./messages.js";
 import { createNamespaces, type NamespaceDef } from "./namespaces.js";
+import { createReaper } from "./reaper.js";
 import { createStore, type Store } from "./store.js";
 import { createWorkspaces } from "./workspaces.js";
 
 export type { Ctx } from "./ctx.js";
+export { LOST_ERROR } from "./messages.js";
 export type { NamespaceDef } from "./namespaces.js";
+export {
+  type Reaper,
+  type ReaperLoopOptions,
+  type SweepReport,
+  startReaperLoop,
+} from "./reaper.js";
 export type { CoreError, Result } from "./result.js";
 export type { Store, StoredWorkspace, Versioned } from "./store.js";
 export { createStore } from "./store.js";
@@ -22,6 +30,8 @@ export type CoreDeps = {
   boxEnv?: Record<string, string>;
   /** How often a message long-poll re-checks the store. */
   pollIntervalMs?: number;
+  /** A running message with no heartbeat for this long is failed as lost (default 2 min). */
+  lostAfterMs?: number;
 };
 
 const fallbackNamespaces: NamespaceDef[] = [
@@ -43,6 +53,7 @@ export const createCore = ({
   runtimeFor,
   boxEnv = {},
   pollIntervalMs,
+  lostAfterMs,
 }: CoreDeps = {}) => {
   const defs = new Map(
     namespaces.map((n) => [
@@ -51,6 +62,20 @@ export const createCore = ({
     ]),
   );
   const fake = createFakeRuntime();
+  const messages = createMessages({
+    store,
+    now,
+    ...(pollIntervalMs === undefined
+      ? {}
+      : {
+          pollIntervalMs,
+        }),
+    ...(lostAfterMs === undefined
+      ? {}
+      : {
+          lostAfterMs,
+        }),
+  });
   return {
     namespaces: createNamespaces({
       store,
@@ -63,14 +88,10 @@ export const createCore = ({
       runtimeFor: runtimeFor ?? (() => fake),
       boxEnv,
     }),
-    messages: createMessages({
-      store,
-      now,
-      ...(pollIntervalMs === undefined
-        ? {}
-        : {
-            pollIntervalMs,
-          }),
+    messages,
+    reaper: createReaper({
+      messages,
+      namespaces: () => defs.keys(),
     }),
   };
 };

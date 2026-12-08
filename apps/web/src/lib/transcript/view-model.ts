@@ -1,4 +1,4 @@
-import type { Message, MessageStatus } from "@workspaces/contract";
+import { LOST_PREFIX, type Message, type MessageStatus } from "@workspaces/contract";
 import { CLOSING_SEQ, cursorOf, type Entry, type Turn } from "./normalize.js";
 
 export type ToolStatus = "running" | "succeeded" | "failed";
@@ -574,14 +574,15 @@ export const buildView = (turns: readonly Turn[], messages: readonly Message[]):
       : built.items;
     if (message?.status === "failed") {
       const transcriptError = lastError(built.items);
-      const text = message.error ?? "Turn failed";
+      const lost = message.error?.startsWith(LOST_PREFIX);
+      const text = lost ? `Turn ${message.error}` : (message.error ?? "Turn failed");
       if (!built.entries.length) {
         turnItems.push({
           kind: "error",
           key: `${turn.index}:${CLOSING_SEQ}`,
           cursor: cursorOf(turn.index, CLOSING_SEQ),
           seq: CLOSING_SEQ,
-          text: message.error ? `${NO_TRANSCRIPT}\n${message.error}` : NO_TRANSCRIPT,
+          text: lost ? text : message.error ? `${NO_TRANSCRIPT}\n${message.error}` : NO_TRANSCRIPT,
         });
       } else if (!(transcriptError && text.includes(transcriptError))) {
         turnItems.push({
