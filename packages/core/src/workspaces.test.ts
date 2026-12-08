@@ -298,6 +298,7 @@ describe("namespaces", () => {
             name: "team-a",
             labels: {},
             defaultTtl: "P14D",
+            idleTimeout: "PT15M",
             box: {
               type: "fake",
             },

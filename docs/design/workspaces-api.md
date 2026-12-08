@@ -48,6 +48,7 @@ them. Who may call which namespace is decided by the auth layer (planned).
   name: string;
   labels: Record<string, string>;
   defaultTtl: string;        // ISO 8601 duration
+  idleTimeout: string | null; // ISO 8601; a ready workspace idle this long is hibernated; null = never
   box: { type: string };     // non-secret summary of the box settings
   workspaceCount: number;
 }
@@ -91,7 +92,7 @@ if the key already exists. The box comes from the namespace's config.
 // Response: 201, or 409 (key exists)
 {
   key: string;
-  state: "creating" | "ready" | "running" | "hibernated" | "deleting" | "failed";
+  state: "creating" | "ready" | "running" | "hibernating" | "hibernated" | "resuming" | "deleting" | "failed";
   image: string;             // from the namespace's box settings at creation
   ttl: string;
   labels: Record<string, string>;
@@ -123,7 +124,7 @@ namespace box settings, delete and recreate.
 // Response: 200, or 404
 {
   key: string;
-  state: "creating" | "ready" | "running" | "hibernated" | "deleting" | "failed";
+  state: "creating" | "ready" | "running" | "hibernating" | "hibernated" | "resuming" | "deleting" | "failed";
   image: string;
   ttl: string;
   labels: Record<string, string>;
@@ -140,7 +141,7 @@ namespace box settings, delete and recreate.
 ```ts
 // Query
 {
-  state?: "creating" | "ready" | "running" | "hibernated" | "deleting" | "failed";
+  state?: "creating" | "ready" | "running" | "hibernating" | "hibernated" | "resuming" | "deleting" | "failed";
   prefix?: string;           // key prefix
   label?: string[];          // "name=value", all must match
   cursor?: string;
@@ -162,6 +163,23 @@ namespace box settings, delete and recreate.
 }
 ```
 
+#### `POST /workspaces/{key}/hibernate` and `POST /workspaces/{key}/resume`
+
+Hibernate snapshots the box and stops it (`ready → hibernating → hibernated`);
+resume starts a new box from the snapshot (`hibernated → resuming → ready`).
+Both return at once with the workspace in its transitional state; poll
+`GET /workspaces/{key}` for the end state. Repeating either call while it is
+under way, or once done, returns `202` with the current workspace.
+
+```ts
+// Response: 202 (the workspace), 404, or 409 (hibernate with a queued or
+// running message, or the workspace is in another state)
+```
+
+Workspaces also hibernate on their own after the namespace's `idleTimeout` with
+no queued or running message (default 15 minutes), and wake on their own when a
+message is posted. The agent's conversation survives the cycle.
+
 #### `DELETE /workspaces/{key}`
 
 Destroys the box and deletes the workspace. Today this is synchronous: the
@@ -181,6 +199,9 @@ A workspace has an ordered inbox. The agent host in its box claims messages one
 at a time and reports the answer.
 
 #### `POST /workspaces/{key}/messages`
+
+Posting to a hibernated workspace stores the message as `queued` and starts a
+resume in the background; the `201` doesn't wait for it.
 
 ```ts
 // Request
@@ -219,7 +240,7 @@ The agent's redacted session log (Copilot `events.jsonl` lines plus
 ```
 
 Deleting a workspace deletes its messages and session log. Planned: `payload`,
-`idempotencyKey`, paging and waking hibernated boxes.
+`idempotencyKey` and paging.
 
 ### Usage (planned)
 

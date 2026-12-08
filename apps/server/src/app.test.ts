@@ -44,6 +44,7 @@ describe("GET /api/v1/namespaces/:ns", () => {
         team: "a",
       },
       defaultTtl: "P14D",
+      idleTimeout: "PT15M",
       box: {
         type: "fake",
       },
@@ -187,6 +188,20 @@ describe("PUT /api/v1/namespaces/:ns/workspaces/:key", () => {
     const app = make();
     const res = await send(app, "PUT", "/api/v1/namespaces/team-a/workspaces/w", {});
     expect(res.status).toBe(404);
+  });
+});
+
+describe("POST /api/v1/namespaces/:ns/workspaces/:key/hibernate and /resume", () => {
+  it("returns 202 with the transitioning workspace, and 404 for unknown keys", async () => {
+    const app = make();
+    await post(app, "/api/v1/namespaces/team-a/workspaces/w", {});
+    const h = await post(app, "/api/v1/namespaces/team-a/workspaces/w/hibernate");
+    expect(h.status).toBe(202);
+    expect(await h.json()).toMatchObject({
+      state: "hibernating",
+    });
+    const missing = await post(app, "/api/v1/namespaces/team-a/workspaces/nope/resume");
+    expect(missing.status).toBe(404);
   });
 });
 

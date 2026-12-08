@@ -19,8 +19,10 @@ type FakeBox = {
  */
 export const createFakeRuntime = (): BoxRuntime & {
   boxes: ReadonlyMap<BoxRef, FakeBox>;
+  snapshots: ReadonlyMap<BoxRef, FakeBox>;
 } => {
   const boxes = new Map<BoxRef, FakeBox>();
+  const snapshots = new Map<BoxRef, FakeBox>();
   let seq = 0;
 
   const get = (ref: BoxRef): FakeBox => {
@@ -78,6 +80,7 @@ export const createFakeRuntime = (): BoxRuntime & {
 
   return {
     boxes,
+    snapshots,
     async create(spec) {
       const ref = `fake-${++seq}`;
       boxes.set(ref, {
@@ -93,6 +96,30 @@ export const createFakeRuntime = (): BoxRuntime & {
     },
     async destroy(ref) {
       boxes.delete(ref);
+      snapshots.delete(ref);
+    },
+    async hibernate(ref) {
+      const box = get(ref);
+      const snap = `fake-snap-${++seq}`;
+      snapshots.set(snap, {
+        spec: box.spec,
+        files: new Map(box.files),
+      });
+      boxes.delete(ref);
+      return snap;
+    },
+    async resume(ref) {
+      const snap = snapshots.get(ref);
+      if (!snap) {
+        throw new Error(`no snapshot: ${ref}`);
+      }
+      const next = `fake-${++seq}`;
+      boxes.set(next, {
+        spec: snap.spec,
+        files: new Map(snap.files),
+      });
+      snapshots.delete(ref);
+      return next;
     },
   };
 };

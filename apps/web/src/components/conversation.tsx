@@ -19,10 +19,13 @@ const busy = (messages: readonly Message[]) =>
 export const Conversation = ({
   ns,
   wsKey,
+  waking = false,
   onStatus,
 }: {
   ns: string;
   wsKey: string;
+  /** The box is hibernated or resuming, so a queued message is waiting for it to wake. */
+  waking?: boolean;
   onStatus?: (status: MessageStatus | undefined) => void;
 }) => {
   const [view, setView] = useState<View>();
@@ -188,7 +191,7 @@ export const Conversation = ({
               <p className="faint t-empty">No messages yet. Send one to start the agent.</p>
             )}
             <Thread items={view.items} expanded={expanded} />
-            <Working status={view.status} live={view.live} onReveal={onReveal} />
+            <Working status={view.status} live={view.live} waking={waking} onReveal={onReveal} />
           </>
         ) : (
           <ThreadSkeleton />

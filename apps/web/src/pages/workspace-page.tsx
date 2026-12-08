@@ -11,7 +11,7 @@ import { LabelChips } from "../components/label-chips.js";
 import { Link } from "../components/link.js";
 import { SkeletonRows } from "../components/skeleton-rows.js";
 import { Stat } from "../components/stat.js";
-import { shortRelative } from "../lib/format.js";
+import { isTransient, shortRelative } from "../lib/format.js";
 import { href, navigate } from "../lib/router.js";
 
 const messageTone: Record<MessageStatus, string> = {
@@ -72,6 +72,45 @@ export const WorkspacePage = ({ ns, wsKey }: { ns: string; wsKey: string }) => {
     wsKey,
   ]);
 
+  const current = load.kind === "ok" ? load.w : undefined;
+  // Follow lifecycle transitions (and wake-ups) while the page is open.
+  useEffect(() => {
+    if (!current || !(isTransient(current.state) || current.state === "hibernated")) {
+      return;
+    }
+    let live = true;
+    const t = setTimeout(() => {
+      api
+        .getWorkspace(ns, wsKey)
+        .then((w) => {
+          if (live) {
+            setLoad({
+              kind: "ok",
+              w,
+            });
+          }
+        })
+        .catch(() => {
+          if (live) {
+            setLoad({
+              kind: "ok",
+              w: {
+                ...current,
+              },
+            });
+          }
+        });
+    }, 2000);
+    return () => {
+      live = false;
+      clearTimeout(t);
+    };
+  }, [
+    current,
+    ns,
+    wsKey,
+  ]);
+
   const back = (
     <Link to={href("/", ns)} className="back">
       ← Workspaces
@@ -116,6 +155,22 @@ export const WorkspacePage = ({ ns, wsKey }: { ns: string; wsKey: string }) => {
     }
   };
 
+  const lifecycle = async (action: "hibernate" | "resume") => {
+    try {
+      const updated =
+        action === "hibernate"
+          ? await api.hibernateWorkspace(ns, w.key)
+          : await api.resumeWorkspace(ns, w.key);
+      setNotice("");
+      setLoad({
+        kind: "ok",
+        w: updated,
+      });
+    } catch (e) {
+      setNotice(`${action === "hibernate" ? "Hibernate" : "Resume"} failed: ${errorText(e)}`);
+    }
+  };
+
   const when = (iso: string) => new Date(iso).toLocaleString();
   return (
     <>
@@ -139,6 +194,16 @@ export const WorkspacePage = ({ ns, wsKey }: { ns: string; wsKey: string }) => {
               Edit
             </button>
           )}
+          {w.state === "ready" ? (
+            <button type="button" className="btn" onClick={() => lifecycle("hibernate")}>
+              Hibernate
+            </button>
+          ) : null}
+          {w.state === "hibernated" ? (
+            <button type="button" className="btn" onClick={() => lifecycle("resume")}>
+              Resume
+            </button>
+          ) : null}
           <button type="button" className="btn danger" onClick={onDelete}>
             Delete
           </button>
@@ -198,7 +263,12 @@ export const WorkspacePage = ({ ns, wsKey }: { ns: string; wsKey: string }) => {
           </div>
         </details>
       )}
-      <Conversation ns={ns} wsKey={w.key} onStatus={setStatus} />
+      <Conversation
+        ns={ns}
+        wsKey={w.key}
+        waking={w.state === "resuming" || w.state === "hibernated"}
+        onStatus={setStatus}
+      />
     </>
   );
 };

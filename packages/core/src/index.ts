@@ -1,12 +1,14 @@
 import { type BoxRuntime, type BoxSettings, createFakeRuntime } from "@workspaces/box";
 import { createMemoryStore } from "@workspaces/store";
+import { createLifecycle } from "./lifecycle.js";
 import { createMessages } from "./messages.js";
 import { createNamespaces, type NamespaceDef } from "./namespaces.js";
 import { createReaper } from "./reaper.js";
 import { createStore, type Store } from "./store.js";
-import { createWorkspaces } from "./workspaces.js";
+import { createWorkspaces, wire } from "./workspaces.js";
 
 export type { Ctx } from "./ctx.js";
+export type { Lifecycle, LifecycleReport } from "./lifecycle.js";
 export { LOST_ERROR } from "./messages.js";
 export type { NamespaceDef } from "./namespaces.js";
 export {
@@ -32,6 +34,8 @@ export type CoreDeps = {
   pollIntervalMs?: number;
   /** A running message with no heartbeat for this long is failed as lost (default 2 min). */
   lostAfterMs?: number;
+  /** A workspace hibernating or resuming for this long is retried by the reaper (default 5 min). */
+  stuckAfterMs?: number;
 };
 
 const fallbackNamespaces: NamespaceDef[] = [
@@ -54,6 +58,7 @@ export const createCore = ({
   boxEnv = {},
   pollIntervalMs,
   lostAfterMs,
+  stuckAfterMs,
 }: CoreDeps = {}) => {
   const defs = new Map(
     namespaces.map((n) => [
@@ -62,9 +67,23 @@ export const createCore = ({
     ]),
   );
   const fake = createFakeRuntime();
+  const runtime = runtimeFor ?? (() => fake);
+  const lifecycle = createLifecycle({
+    store,
+    now,
+    defs,
+    runtimeFor: runtime,
+    wire,
+    ...(stuckAfterMs === undefined
+      ? {}
+      : {
+          stuckAfterMs,
+        }),
+  });
   const messages = createMessages({
     store,
     now,
+    onQueued: lifecycle.wake,
     ...(pollIntervalMs === undefined
       ? {}
       : {
@@ -85,12 +104,14 @@ export const createCore = ({
       store,
       now,
       defs,
-      runtimeFor: runtimeFor ?? (() => fake),
+      runtimeFor: runtime,
       boxEnv,
     }),
     messages,
+    lifecycle,
     reaper: createReaper({
       messages,
+      lifecycle,
       namespaces: () => defs.keys(),
     }),
   };

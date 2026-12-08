@@ -12,6 +12,8 @@ export const Namespace = z.object({
   workspaceCount: z.number().int(),
   /** ISO 8601 duration applied to workspaces created without a `ttl`. */
   defaultTtl: z.string(),
+  /** ISO 8601 duration a ready workspace may sit idle before it hibernates; null never hibernates. */
+  idleTimeout: z.string().nullable(),
   /** Non-secret summary of the box settings. */
   box: z.object({
     type: z.string(),
@@ -42,7 +44,9 @@ export const WorkspaceState = z.enum([
   "creating",
   "ready",
   "running",
+  "hibernating",
   "hibernated",
+  "resuming",
   "deleting",
   "failed",
 ]);

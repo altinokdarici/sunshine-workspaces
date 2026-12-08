@@ -197,9 +197,11 @@ export const Thread = ({
 export const Working = ({
   status,
   live,
+  waking = false,
   onReveal,
 }: {
   status: MessageStatus | undefined;
+  waking?: boolean;
   live: Live | undefined;
   onReveal: () => void;
 }) => {
@@ -215,7 +217,9 @@ export const Working = ({
           <i />
           <i />
         </span>
-        {status === "queued" ? (
+        {status === "queued" && waking ? (
+          "Waking the workspace…"
+        ) : status === "queued" ? (
           "Queued — waiting for the workspace…"
         ) : live?.reveal.length ? (
           <button type="button" className="t-live" onClick={onReveal}>

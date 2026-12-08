@@ -56,6 +56,16 @@ export const workspaceRoutes = (core: Core) => {
     return result.ok ? c.json(result.value) : coreError(c, result.error);
   });
 
+  app.post("/namespaces/:ns/workspaces/:key/hibernate", async (c) => {
+    const result = await core.lifecycle.hibernate(ctxOf(c), c.req.param("ns"), c.req.param("key"));
+    return result.ok ? c.json(result.value, 202) : coreError(c, result.error);
+  });
+
+  app.post("/namespaces/:ns/workspaces/:key/resume", async (c) => {
+    const result = await core.lifecycle.resume(ctxOf(c), c.req.param("ns"), c.req.param("key"));
+    return result.ok ? c.json(result.value, 202) : coreError(c, result.error);
+  });
+
   app.delete("/namespaces/:ns/workspaces/:key", async (c) => {
     const result = await core.workspaces.delete(ctxOf(c), c.req.param("ns"), c.req.param("key"));
     return result.ok ? c.body(null, 204) : coreError(c, result.error);

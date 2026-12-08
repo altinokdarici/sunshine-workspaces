@@ -13,6 +13,8 @@ export type StoredWorkspace = Workspace & {
   box?: BoxSettings;
   /** sha256 (hex) of the box token the agent host authenticates with. */
   tokenHash?: string;
+  /** When `state` last changed; the reaper retries transitions stuck too long. */
+  stateSince?: string;
 };
 
 /** A record with the etag it was read at, for conditional writes. */

@@ -18,8 +18,19 @@ export type ExecResult = {
 export type BoxRuntime = {
   create(spec: BoxSpec): Promise<BoxRef>;
   exec(ref: BoxRef, argv: string[]): Promise<ExecResult>;
-  /** Idempotent: destroying an unknown or already-destroyed ref resolves. */
+  /**
+   * Idempotent: destroying an unknown or already-destroyed ref resolves.
+   * Also removes any snapshots the box left behind, whether `ref` is a
+   * running box or a hibernated one.
+   */
   destroy(ref: BoxRef): Promise<void>;
+  /**
+   * Snapshots the box's filesystem and stops it. Returns the hibernated box's
+   * ref, which only `resume` and `destroy` accept.
+   */
+  hibernate(ref: BoxRef): Promise<BoxRef>;
+  /** Starts a box from a hibernated ref (same env and labels) and returns the new running ref. */
+  resume(ref: BoxRef): Promise<BoxRef>;
 };
 
 /**

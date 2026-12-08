@@ -40,6 +40,7 @@ Namespaces are declared in a JSON file and are read-only over the API (only `GET
 - Names match `^[a-z0-9][a-z0-9-]{0,62}$`; at least one is required.
 - `box.type` picks the box package; the other `box` fields are that package's settings, validated by its exported schema. `docker`: `image` (required), `socketPath` (default `/var/run/docker.sock`), `network` (Docker network mode, e.g. `host` when the bridge can't reach the service). `fake`: `image` (optional). Namespaces on the same type and socket share one runtime.
 - `defaultTtl` (default `P14D`): ISO 8601 duration or shorthand `7d`, `12h`, `30m`, `45s`; used when a workspace is created without `ttl`.
+- `idleTimeout` (default `PT15M`): same formats; a ready workspace with no activity this long is hibernated by the reaper. `0` or `"never"` disables it.
 - `labels` (default `{}`).
 
 The file is validated with zod at startup; any error stops the server with a message listing each problem. Without the file, the server runs one `default` namespace on Docker `workspaces/default:dev` (or the fake box with `WORKSPACES_BOX=fake`).
