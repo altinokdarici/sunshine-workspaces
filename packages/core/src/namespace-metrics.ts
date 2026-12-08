@@ -1,16 +1,10 @@
-import type {
-  Distribution,
-  ModelUsage,
-  NamespaceMetrics,
-  ToolUsage,
-  WorkspaceState,
-} from "@workspaces/contract";
-import type { StoredMessage, StoredWorkspace } from "./store.js";
+import type { Distribution, NamespaceMetrics, WorkspaceState } from "@workspaces/contract";
+import type { DayBucket } from "./aggregates.js";
+import type { Store, StoredWorkspace } from "./store.js";
 import { addTokens, emptyTokens, mergeModels, mergeTools } from "./usage.js";
 
 const DAY_MS = 86_400_000;
 const MAX_WORKSPACES = 200;
-const MAX_ERRORS = 20;
 
 const round4 = (n: number) => Math.round(n * 1e4) / 1e4;
 
@@ -49,142 +43,165 @@ const stateGroup = (s: WorkspaceState) =>
         : "running";
 
 /**
- * Rolls up the messages of a namespace's workspaces created in the last `days`
- * UTC days (today included).
+ * Rolls up a namespace's finished messages created in the last `days` UTC days
+ * (today included), from the running totals the store keeps: one day bucket
+ * and the workspace-days per day, the recent errors and the state counter.
+ * Never reads messages.
  */
-export const buildNamespaceMetrics = (
-  workspaces: {
-    workspace: StoredWorkspace;
-    messages: StoredMessage[];
-  }[],
+export const namespaceMetrics = async (
+  store: Store,
+  namespace: string,
   days: number,
   now: Date,
-): NamespaceMetrics => {
+): Promise<NamespaceMetrics> => {
   const today = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
   const from = today - (days - 1) * DAY_MS;
-  const daily = Array.from(
+  const dates = Array.from(
     {
       length: days,
     },
-    (_, i) => ({
-      date: new Date(from + i * DAY_MS).toISOString().slice(0, 10),
-      messages: 0,
-      workspaces: 0,
-      aic: 0,
-      tokens: 0,
-      failed: 0,
-      keys: new Set<string>(),
-    }),
+    (_, i) => new Date(from + i * DAY_MS).toISOString().slice(0, 10),
   );
+  const [agg, counts] = await Promise.all([
+    store.aggregates.read(namespace, dates),
+    store.aggregates.states(namespace),
+  ]);
+
   const states = {
     total: 0,
     running: 0,
     hibernated: 0,
     failed: 0,
   };
-  const totals: NamespaceMetrics["totals"] = {
-    workspaces: 0,
-    messages: 0,
-    done: 0,
-    failed: 0,
-    metered: 0,
-    aic: 0,
-    premiumRequests: 0,
-    tokens: emptyTokens(),
-    cacheHitRate: null,
-    llmCalls: 0,
-    toolCalls: 0,
-    toolFailures: 0,
-    errors: 0,
-    activeMs: 0,
-    successRate: null,
-  };
-  let nanoAiu = 0;
-  const models: ModelUsage[] = [];
-  const tools: ToolUsage[] = [];
+  for (const [state, n] of Object.entries(counts)) {
+    const group = stateGroup(state as WorkspaceState);
+    if (group && n) {
+      states.total += n;
+      states[group] += n;
+    }
+  }
+
+  const sum = agg.days.reduce<DayBucket>(
+    (a, d) =>
+      d
+        ? {
+            messages: a.messages + d.messages,
+            done: a.done + d.done,
+            failed: a.failed + d.failed,
+            metered: a.metered + d.metered,
+            nanoAiu: a.nanoAiu + d.nanoAiu,
+            premiumRequests: a.premiumRequests + d.premiumRequests,
+            tokens: addTokens(a.tokens, d.tokens),
+            llmCalls: a.llmCalls + d.llmCalls,
+            toolCalls: a.toolCalls + d.toolCalls,
+            toolFailures: a.toolFailures + d.toolFailures,
+            errors: a.errors + d.errors,
+            activeMs: a.activeMs + d.activeMs,
+            models: [
+              ...a.models,
+              ...d.models,
+            ],
+            tools: [
+              ...a.tools,
+              ...d.tools,
+            ],
+          }
+        : a,
+    {
+      messages: 0,
+      done: 0,
+      failed: 0,
+      metered: 0,
+      nanoAiu: 0,
+      premiumRequests: 0,
+      tokens: emptyTokens(),
+      llmCalls: 0,
+      toolCalls: 0,
+      toolFailures: 0,
+      errors: 0,
+      activeMs: 0,
+      models: [],
+      tools: [],
+    },
+  );
+
+  const perKey = new Map<
+    string,
+    {
+      messages: number;
+      failed: number;
+      metered: number;
+      nanoAiu: number;
+      tokens: number;
+      lastMessageAt: string;
+    }
+  >();
+  const dayKeys = new Map<string, number>();
+  for (const wd of agg.workspaceDays) {
+    dayKeys.set(wd.date, (dayKeys.get(wd.date) ?? 0) + 1);
+    const w = perKey.get(wd.key);
+    perKey.set(
+      wd.key,
+      w
+        ? {
+            messages: w.messages + wd.messages,
+            failed: w.failed + wd.failed,
+            metered: w.metered + wd.metered,
+            nanoAiu: w.nanoAiu + wd.nanoAiu,
+            tokens: w.tokens + wd.tokens,
+            lastMessageAt:
+              wd.lastMessageAt.localeCompare(w.lastMessageAt) > 0
+                ? wd.lastMessageAt
+                : w.lastMessageAt,
+          }
+        : {
+            ...wd,
+          },
+    );
+  }
+  // Workspaces that no longer exist still count in totals, not per workspace.
+  const live = (
+    await Promise.all(
+      [
+        ...perKey.keys(),
+      ].map(
+        async (key) =>
+          [
+            key,
+            (await store.workspaces.get(namespace, key))?.value,
+          ] as const,
+      ),
+    )
+  ).filter(
+    (
+      e,
+    ): e is readonly [
+      string,
+      StoredWorkspace,
+    ] => Boolean(e[1]),
+  );
+
   const byWorkspace: NamespaceMetrics["byWorkspace"] = [];
-  const errors: NamespaceMetrics["errors"] = [];
   const perWs = {
     aic: [] as number[],
     tokens: [] as number[],
     messages: [] as number[],
   };
-
-  for (const { workspace, messages } of workspaces) {
-    const group = stateGroup(workspace.state);
-    if (group) {
-      states.total++;
-      states[group]++;
-    }
-    const inRange = messages.filter((m) => {
-      const t = Date.parse(m.createdAt);
-      return t >= from && t < today + DAY_MS;
-    });
-    if (!inRange.length) {
+  for (const [key, workspace] of live) {
+    const w = perKey.get(key);
+    if (!w) {
       continue;
     }
     const row = {
-      key: workspace.key,
+      key,
       state: workspace.state,
-      messages: inRange.length,
-      failed: 0,
-      aic: 0,
-      tokens: 0,
-      lastMessageAt: inRange.at(-1)?.createdAt ?? workspace.createdAt,
+      messages: w.messages,
+      failed: w.failed,
+      aic: round4(w.nanoAiu / 1e9),
+      tokens: w.tokens,
+      lastMessageAt: w.lastMessageAt,
     };
-    let wsNano = 0;
-    let metered = false;
-    for (const m of inRange) {
-      const day = daily[Math.floor((Date.parse(m.createdAt) - from) / DAY_MS)];
-      day?.keys.add(workspace.key);
-      if (day) {
-        day.messages++;
-      }
-      if (m.status === "done") {
-        totals.done++;
-      } else if (m.status === "failed") {
-        totals.failed++;
-        row.failed++;
-        if (day) {
-          day.failed++;
-        }
-        errors.push({
-          key: workspace.key,
-          messageId: m.id,
-          at: m.finishedAt ?? m.createdAt,
-          error: (m.error ?? "failed").slice(0, 300),
-        });
-      }
-      if (m.startedAt && m.finishedAt) {
-        totals.activeMs += Math.max(0, Date.parse(m.finishedAt) - Date.parse(m.startedAt));
-      }
-      const u = m.usage;
-      if (!u) {
-        continue;
-      }
-      metered = true;
-      totals.metered++;
-      wsNano += u.nanoAiu;
-      totals.premiumRequests += u.premiumRequests;
-      totals.tokens = addTokens(totals.tokens, u.tokens);
-      totals.llmCalls += u.llm.calls;
-      totals.toolCalls += u.toolCalls;
-      totals.toolFailures += u.toolFailures;
-      totals.errors += u.errors;
-      const tok = u.tokens.input + u.tokens.output;
-      row.tokens += tok;
-      if (day) {
-        day.aic += u.nanoAiu / 1e9;
-        day.tokens += tok;
-      }
-      models.push(...u.models);
-      tools.push(...u.tools);
-    }
-    nanoAiu += wsNano;
-    row.aic = round4(wsNano / 1e9);
-    totals.messages += inRange.length;
-    totals.workspaces++;
-    if (metered) {
+    if (w.metered) {
       perWs.aic.push(row.aic);
       perWs.tokens.push(row.tokens);
       perWs.messages.push(row.messages);
@@ -192,37 +209,60 @@ export const buildNamespaceMetrics = (
     byWorkspace.push(row);
   }
 
-  totals.aic = round4(nanoAiu / 1e9);
-  totals.premiumRequests = round4(totals.premiumRequests);
-  totals.cacheHitRate = totals.tokens.input
-    ? Math.min(1, totals.tokens.cacheRead / totals.tokens.input)
-    : null;
-  const finished = totals.done + totals.failed;
-  totals.successRate = finished ? totals.done / finished : null;
-
+  const finished = sum.done + sum.failed;
+  const fromIso = new Date(from).toISOString();
   return {
     range: {
-      from: new Date(from).toISOString(),
+      from: fromIso,
       to: now.toISOString(),
       days,
     },
     workspaces: states,
-    totals,
+    totals: {
+      workspaces: live.length,
+      messages: sum.messages,
+      done: sum.done,
+      failed: sum.failed,
+      metered: sum.metered,
+      aic: round4(sum.nanoAiu / 1e9),
+      premiumRequests: round4(sum.premiumRequests),
+      tokens: sum.tokens,
+      cacheHitRate: sum.tokens.input ? Math.min(1, sum.tokens.cacheRead / sum.tokens.input) : null,
+      llmCalls: sum.llmCalls,
+      toolCalls: sum.toolCalls,
+      toolFailures: sum.toolFailures,
+      errors: sum.errors,
+      activeMs: sum.activeMs,
+      successRate: finished ? sum.done / finished : null,
+    },
     perWorkspace: {
       aic: distribution(perWs.aic),
       tokens: distribution(perWs.tokens),
       messages: distribution(perWs.messages),
     },
-    daily: daily.map(({ keys, aic, ...d }) => ({
-      ...d,
-      aic: round4(aic),
-      workspaces: keys.size,
-    })),
-    byModel: mergeModels(models),
-    byTool: mergeTools(tools),
+    daily: dates.map((date, i) => {
+      const d = agg.days[i];
+      return {
+        date,
+        messages: d?.messages ?? 0,
+        workspaces: dayKeys.get(date) ?? 0,
+        aic: round4((d?.nanoAiu ?? 0) / 1e9),
+        tokens: d ? d.tokens.input + d.tokens.output : 0,
+        failed: d?.failed ?? 0,
+      };
+    }),
+    byModel: mergeModels(sum.models),
+    byTool: mergeTools(sum.tools),
     byWorkspace: byWorkspace
       .sort((a, b) => b.aic - a.aic || b.messages - a.messages || a.key.localeCompare(b.key))
       .slice(0, MAX_WORKSPACES),
-    errors: errors.sort((a, b) => b.at.localeCompare(a.at)).slice(0, MAX_ERRORS),
+    errors: agg.errors
+      .filter((e) => e.createdAt >= fromIso)
+      .map(({ key, messageId, at, error }) => ({
+        key,
+        messageId,
+        at,
+        error,
+      })),
   };
 };

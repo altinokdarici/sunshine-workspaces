@@ -82,10 +82,10 @@ const capped = <
 };
 
 /** Merges models by name: at most 8, by nanoAiu then calls, the rest as `other`. */
-export const mergeModels = (models: ModelUsage[]) =>
+export const mergeModels = (models: ModelUsage[], max = MAX_MODELS) =>
   capped(
     models,
-    MAX_MODELS,
+    max,
     (a, b) => b.nanoAiu - a.nanoAiu || b.calls - a.calls,
     (m) => m.model,
     (a, b) => ({
@@ -102,10 +102,10 @@ export const mergeModels = (models: ModelUsage[]) =>
   );
 
 /** Merges tools by name: at most 32, by calls, the rest as `other`. */
-export const mergeTools = (tools: ToolUsage[]) =>
+export const mergeTools = (tools: ToolUsage[], max = MAX_TOOLS) =>
   capped(
     tools,
-    MAX_TOOLS,
+    max,
     (a, b) => b.calls - a.calls || a.tool.localeCompare(b.tool),
     (t) => t.tool,
     (a, b) => ({
