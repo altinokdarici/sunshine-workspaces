@@ -9,10 +9,19 @@ import { EmptyState } from "../components/empty-state.js";
 import { InfoCell } from "../components/info-cell.js";
 import { LabelChips } from "../components/label-chips.js";
 import { Link } from "../components/link.js";
+import { MetricsTab } from "../components/metrics-tab.js";
 import { SkeletonRows } from "../components/skeleton-rows.js";
 import { Stat } from "../components/stat.js";
-import { isTransient, shortRelative } from "../lib/format.js";
-import { href, navigate } from "../lib/router.js";
+import { useLocation } from "../hooks/use-location.js";
+import { useMetrics } from "../hooks/use-metrics.js";
+import { formatAic, formatDuration, isTransient, shortRelative } from "../lib/format.js";
+import { href, navigate, setParams } from "../lib/router.js";
+
+type Tab = "conversation" | "metrics";
+const TABS: Tab[] = [
+  "conversation",
+  "metrics",
+];
 
 const messageTone: Record<MessageStatus, string> = {
   queued: "queued",
@@ -42,6 +51,14 @@ export const WorkspacePage = ({ ns, wsKey }: { ns: string; wsKey: string }) => {
   const [editing, setEditing] = useState(false);
   const [notice, setNotice] = useState("");
   const [status, setStatus] = useState<MessageStatus>();
+  const tab: Tab = useLocation().searchParams.get("tab") === "metrics" ? "metrics" : "conversation";
+  const metrics = useMetrics(ns, wsKey, status === "queued" || status === "running");
+  const selectTab = (next: Tab) => {
+    setParams({
+      tab: next === "metrics" ? next : undefined,
+    });
+    document.getElementById(`tab-${next}`)?.focus();
+  };
 
   useEffect(() => {
     let live = true;
@@ -263,12 +280,61 @@ export const WorkspacePage = ({ ns, wsKey }: { ns: string; wsKey: string }) => {
           </div>
         </details>
       )}
-      <Conversation
-        ns={ns}
-        wsKey={w.key}
-        waking={w.state === "resuming" || w.state === "hibernated"}
-        onStatus={setStatus}
-      />
+      {metrics.data ? (
+        <p className="stat-strip">
+          <span>{metrics.data.totals.messages} messages</span>
+          <span className="sep">·</span>
+          <span>
+            {metrics.data.totals.metered ? `${formatAic(metrics.data.totals.aic)} AIC` : "— AIC"}
+          </span>
+          <span className="sep">·</span>
+          <span>{formatDuration(metrics.data.totals.activeMs)} active</span>
+          <span className="sep">·</span>
+          <span>{metrics.data.lifecycle.state === "hibernated" ? "hibernated" : "running"}</span>
+        </p>
+      ) : null}
+      <div className="tabs" role="tablist" aria-label="Workspace views">
+        {TABS.map((t, i) => (
+          <button
+            key={t}
+            id={`tab-${t}`}
+            type="button"
+            role="tab"
+            aria-selected={tab === t}
+            aria-controls={`panel-${t}`}
+            tabIndex={tab === t ? 0 : -1}
+            className={`tab${tab === t ? " active" : ""}`}
+            onClick={() => selectTab(t)}
+            onKeyDown={(e) => {
+              if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
+                e.preventDefault();
+                const d = e.key === "ArrowRight" ? 1 : -1;
+                selectTab(TABS[(i + d + TABS.length) % TABS.length] as Tab);
+              }
+            }}
+          >
+            {t === "metrics" ? "Metrics" : "Conversation"}
+          </button>
+        ))}
+      </div>
+      <div
+        id="panel-conversation"
+        role="tabpanel"
+        aria-labelledby="tab-conversation"
+        hidden={tab !== "conversation"}
+      >
+        <Conversation
+          ns={ns}
+          wsKey={w.key}
+          waking={w.state === "resuming" || w.state === "hibernated"}
+          onStatus={setStatus}
+        />
+      </div>
+      {tab === "metrics" ? (
+        <div id="panel-metrics" role="tabpanel" aria-labelledby="tab-metrics">
+          <MetricsTab data={metrics.data} error={metrics.error} />
+        </div>
+      ) : null}
     </>
   );
 };

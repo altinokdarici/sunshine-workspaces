@@ -1618,3 +1618,279 @@ a.row:hover {
     animation: none;
   }
 }
+
+/* Metrics */
+.tabs {
+  display: flex;
+  gap: 4px;
+  border-bottom: 1px solid var(--line, #8883);
+  margin: 16px 0 12px;
+}
+.tab {
+  background: none;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  padding: 8px 12px;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  opacity: 0.75;
+}
+.tab.active {
+  border-bottom-color: var(--accent);
+  opacity: 1;
+  font-weight: 600;
+}
+.stat-strip {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin: 8px 0 0;
+  font-size: 13px;
+  opacity: 0.85;
+  font-variant-numeric: tabular-nums;
+}
+.metrics {
+  display: grid;
+  gap: 16px;
+}
+.mpanel {
+  padding: 16px;
+  display: grid;
+  align-content: start;
+  gap: 12px;
+  min-width: 0;
+}
+.mpanel-head {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+.mpanel-head h3 {
+  margin: 0;
+  font-size: 15px;
+}
+.mgrid {
+  display: grid;
+  gap: 16px;
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+}
+.mfoot {
+  font-size: 12px;
+}
+.table-scroll,
+.lc-scroll {
+  overflow-x: auto;
+}
+.mtable {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+.mtable th,
+.mtable td {
+  text-align: left;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--line, #8882);
+  vertical-align: top;
+}
+.mtable th {
+  font-weight: 500;
+  opacity: 0.7;
+}
+.mtable .num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.msg-text {
+  max-width: 320px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.bar {
+  width: 100%;
+  height: 6px;
+}
+.mtable .bar {
+  display: block;
+  margin-top: 4px;
+  min-width: 80px;
+}
+.bar-track {
+  fill: var(--line, #8883);
+}
+.seg-0 {
+  fill: #d97706;
+  background: #d97706;
+}
+.seg-1 {
+  fill: #2563eb;
+  background: #2563eb;
+}
+.seg-2 {
+  fill: #7c3aed;
+  background: #7c3aed;
+}
+.seg-3 {
+  fill: #16a34a;
+  background: #16a34a;
+}
+.seg-4 {
+  fill: #db2777;
+  background: #db2777;
+}
+.seg-5 {
+  fill: #64748b;
+  background: #64748b;
+}
+.tok-cache {
+  fill: #16a34a;
+  background: #16a34a;
+}
+.tok-input {
+  fill: #2563eb;
+  background: #2563eb;
+}
+.tok-output {
+  fill: #7c3aed;
+  background: #7c3aed;
+}
+.ph-queue {
+  fill: #94a3b8;
+  background: #94a3b8;
+}
+.ph-run {
+  fill: var(--run);
+  background: var(--run);
+}
+.spark {
+  width: 120px;
+  height: 24px;
+}
+.spark-line {
+  fill: none;
+  stroke: #d97706;
+  stroke-width: 1.5;
+  vector-effect: non-scaling-stroke;
+}
+.spark-area {
+  fill: #d9770622;
+}
+.hist {
+  width: 100%;
+  height: auto;
+}
+.hist-n,
+.hist-axis,
+.lc-label,
+.lc-gap-label,
+.lc-time,
+.lc-break {
+  fill: currentColor;
+  font-size: 11px;
+}
+.hist-axis,
+.lc-gap-label,
+.lc-time {
+  opacity: 0.6;
+}
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  font-size: 12px;
+}
+.legend li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.sw {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  flex: none;
+}
+.sw-run {
+  background: var(--ok);
+}
+.sw-gap {
+  background: repeating-linear-gradient(90deg, #94a3b8 0 3px, transparent 3px 6px);
+}
+.lc-summary {
+  margin: 0;
+}
+.lc-svg {
+  display: block;
+}
+.lc-run {
+  stroke: var(--ok);
+  stroke-width: 8;
+  stroke-linecap: round;
+}
+.lc-gap {
+  stroke: #94a3b8;
+  stroke-width: 2;
+  stroke-dasharray: 4 4;
+}
+.mk {
+  stroke: var(--bg, #fff);
+  stroke-width: 2;
+}
+.mk-create {
+  fill: #2563eb;
+  background: #2563eb;
+}
+.mk-resume {
+  fill: #16a34a;
+  background: #16a34a;
+}
+.mk-hibernate {
+  fill: #7c3aed;
+  background: #7c3aed;
+}
+.mk-failed {
+  fill: var(--fail);
+  background: var(--fail);
+}
+.lc-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+  font-size: 13px;
+}
+.lc-list li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.lc-list li.lc-fail strong {
+  color: var(--fail);
+}
+.lc-list time {
+  min-width: 110px;
+  font-variant-numeric: tabular-nums;
+}
+.kv {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 8px;
+  margin: 0;
+}
+.kv dt {
+  font-size: 12px;
+  opacity: 0.7;
+}
+.kv dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}

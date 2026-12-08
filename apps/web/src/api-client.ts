@@ -8,6 +8,7 @@ import type {
   UpdateWorkspace,
   Workspace,
   WorkspaceList,
+  WorkspaceMetrics,
 } from "@workspaces/contract";
 import { type ListFilter, listQuery } from "./lib/format.js";
 
@@ -82,6 +83,8 @@ export const api = {
     request<Message>("POST", `${ws(ns, key)}/messages`, {
       text,
     }),
+  getMetrics: (ns: string, key: string) =>
+    request<WorkspaceMetrics>("GET", `${ws(ns, key)}/metrics`),
   getSession: (ns: string, key: string, offset: number) =>
     request<SessionPage>("GET", `${ws(ns, key)}/session?offset=${offset}`),
 };
