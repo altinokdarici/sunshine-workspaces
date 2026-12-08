@@ -107,9 +107,9 @@ export const BoxLifecycle = ({ lifecycle }: { lifecycle: Lifecycle }) => {
         <div className="lc-scroll">
           <svg
             className="lc-svg"
-            width={width}
+            width={width + 16}
             height="92"
-            viewBox={`0 0 ${width} 92`}
+            viewBox={`0 0 ${width + 16} 92`}
             aria-hidden="true"
           >
             {segments.map((s) =>
@@ -143,13 +143,19 @@ export const BoxLifecycle = ({ lifecycle }: { lifecycle: Lifecycle }) => {
               const showDay = d !== lastDay;
               lastDay = d;
               return (
-                <text key={`t-${e.id}`} className="lc-time" x={x} y="80" textAnchor="middle">
+                <text
+                  key={`t-${e.id}`}
+                  className="lc-time"
+                  x={x}
+                  y="80"
+                  textAnchor={x < 60 ? "start" : "middle"}
+                >
                   {`${time(e.finishedAt)}${showDay ? ` ${d}` : ""}`}
                 </text>
               );
             })}
             {segments.at(-1)?.to === undefined ? (
-              <text className="lc-time" x={width - 20} y="48" textAnchor="end">
+              <text className="lc-time" x={width - 16} y="48" textAnchor="start">
                 now
               </text>
             ) : null}
