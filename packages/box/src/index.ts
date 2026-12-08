@@ -9,7 +9,17 @@ export type BoxSpec = {
 /** Opaque, runtime-specific handle (e.g. a container id). */
 export type BoxRef = string;
 
+/**
+ * What a runtime keeps across hibernate: `"none"` can't hibernate, `"disk"`
+ * keeps the filesystem (processes restart on resume), `"memory"` also keeps
+ * running processes.
+ */
+export type BoxCapabilities = {
+  snapshot: "none" | "disk" | "memory";
+};
+
 export type BoxRuntime = {
+  capabilities: BoxCapabilities;
   create(spec: BoxSpec): Promise<BoxRef>;
   /**
    * Idempotent: destroying an unknown or already-destroyed ref resolves.
@@ -18,11 +28,12 @@ export type BoxRuntime = {
    */
   destroy(ref: BoxRef): Promise<void>;
   /**
-   * Snapshots the box's filesystem and stops it. Returns the hibernated box's
-   * ref, which only `resume` and `destroy` accept.
+   * Stops the box, keeping what `capabilities.snapshot` says. Returns the
+   * hibernated box's ref (may equal `ref`), which only `resume` and `destroy`
+   * accept. Not called when `capabilities.snapshot` is `"none"`.
    */
   hibernate(ref: BoxRef): Promise<BoxRef>;
-  /** Starts a box from a hibernated ref (same env and labels) and returns the new running ref. */
+  /** Starts a box from a hibernated ref (same env and labels) and returns the running ref (may equal `ref`). */
   resume(ref: BoxRef): Promise<BoxRef>;
 };
 

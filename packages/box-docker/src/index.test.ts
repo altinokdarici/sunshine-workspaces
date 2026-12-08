@@ -17,6 +17,16 @@ const sh = (ref: string, script: string) =>
     },
   );
 
+const docker = (...args: string[]) =>
+  execFileSync("docker", args, {
+    encoding: "utf8",
+    stdio: [
+      "ignore",
+      "pipe",
+      "pipe",
+    ],
+  });
+
 describe.skipIf(process.env.WORKSPACES_DOCKER_TESTS !== "1")("docker runtime (integration)", () => {
   const rt = createDockerRuntime();
   const spec = {
@@ -43,7 +53,7 @@ describe.skipIf(process.env.WORKSPACES_DOCKER_TESTS !== "1")("docker runtime (in
     await rt.destroy(ref);
   });
 
-  it("hibernates to a snapshot image, resumes from it and destroys both", {
+  it("hibernates by stopping, resumes the same container and reruns its command", {
     timeout: 180_000,
   }, async () => {
     const ref = await rt.create({
@@ -55,22 +65,46 @@ describe.skipIf(process.env.WORKSPACES_DOCKER_TESTS !== "1")("docker runtime (in
     });
     created.push(ref);
     sh(ref, "echo kept > /kept");
-    const snap1 = await rt.hibernate(ref);
-    expect(snap1).toMatch(/^workspaces-snapshot\/.+:1$/);
-    expect(() => sh(ref, "true")).toThrow();
+    const started1 = docker("inspect", "-f", "{{.State.StartedAt}}", ref);
+    expect(await rt.hibernate(ref)).toBe(ref);
+    expect(docker("inspect", "-f", "{{.State.Running}}", ref)).toBe("false\n");
 
-    const box1 = await rt.resume(snap1);
-    created.push(box1);
-    expect(sh(box1, 'cat /kept; echo "$HELLO"')).toBe("kept\nworld\n");
+    expect(await rt.resume(ref)).toBe(ref);
+    expect(sh(ref, 'cat /kept; echo "$HELLO"')).toBe("kept\nworld\n");
+    expect(docker("inspect", "-f", "{{.State.StartedAt}}", ref)).not.toBe(started1);
 
-    const snap2 = await rt.hibernate(box1);
-    expect(snap2).toBe(snap1.replace(/:1$/, ":2"));
-    const box2 = await rt.resume(snap2);
-    created.push(box2);
-    // The first snapshot went once the second existed.
-    expect(await rt.resume(snap1).catch(() => "gone")).toBe("gone");
+    await rt.destroy(ref);
+    await rt.destroy(ref);
+    expect(() => docker("inspect", ref)).toThrow();
+  });
 
-    await rt.destroy(box2);
-    expect(await rt.resume(snap2).catch(() => "gone")).toBe("gone");
+  it("resumes and destroys a legacy commit snapshot", {
+    timeout: 180_000,
+  }, async () => {
+    const key = `${spec.key}-legacy`;
+    const ref = await rt.create({
+      ...spec,
+      key,
+    });
+    created.push(ref);
+    sh(ref, "echo kept > /kept");
+    docker("stop", "-t", "1", ref);
+    const snap = `workspaces-snapshot/it-${key}:1`;
+    docker(
+      "commit",
+      "-c",
+      "LABEL workspaces.managed=true workspaces.snapshot=true workspaces.namespace=it-test workspaces.key=" +
+        key,
+      ref,
+      snap,
+    );
+    docker("rm", ref);
+
+    const box = await rt.resume(snap);
+    created.push(box);
+    expect(sh(box, "cat /kept")).toBe("kept\n");
+    expect(await rt.hibernate(box)).toBe(box);
+    await rt.destroy(box);
+    expect(() => docker("image", "inspect", snap)).toThrow();
   });
 });

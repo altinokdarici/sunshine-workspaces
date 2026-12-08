@@ -166,7 +166,8 @@ namespace box settings, delete and recreate.
 #### `POST /workspaces/{key}/hibernate` and `POST /workspaces/{key}/resume`
 
 Hibernate snapshots the box and stops it (`ready → hibernating → hibernated`);
-resume starts a new box from the snapshot (`hibernated → resuming → ready`).
+resume starts the box again from that state (`hibernated → resuming → ready`).
+Hibernate is a 409 for boxes that can't snapshot.
 Both return at once with the workspace in its transitional state; poll
 `GET /workspaces/{key}` for the end state. Repeating either call while it is
 under way, or once done, returns `202` with the current workspace.

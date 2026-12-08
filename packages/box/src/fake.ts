@@ -36,6 +36,9 @@ export const createFakeRuntime = (): BoxRuntime & {
   };
 
   return {
+    capabilities: {
+      snapshot: "disk",
+    },
     boxes,
     snapshots,
     async create(spec) {

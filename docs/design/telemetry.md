@@ -65,10 +65,9 @@ Every box operation is appended, when it finishes, to the partition
 
 - **create**: from the create request to the box existing (`BoxRuntime.create`,
   a cold start). A failed create leaves no workspace and no record.
-- **hibernate**: from entering `hibernating` to `hibernated` (stop and
-  `docker commit`), or the failure.
-- **resume**: from entering `resuming` to `ready` (a new container from the
-  snapshot), or the failure.
+- **hibernate**: from entering `hibernating` to `hibernated` (e.g. `docker
+  stop`), or the failure.
+- **resume**: from entering `resuming` to `ready` (e.g. `docker start`), or the failure.
 - `trigger`: `api` (explicit call), `idle` (reaper idle timeout), `message` (a
   message woke it), `retry` (reaper retried a stuck transition; `startedAt` is
   the retry).
