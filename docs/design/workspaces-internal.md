@@ -159,9 +159,7 @@ when the current state began.
   Copilot session (`/work/.copilot`) and the host's state (`/work/.ws`,
   including `current.json`) are in the container filesystem, so `--resume`
   continues the same conversation and an in-flight turn is still marked lost.
-  Destroy removes the container and any `workspaces-snapshot/*` images of the
-  workspace. Refs to such images (from the old `docker commit` hibernate)
-  still resume by running a new container from the image.
+  Destroy removes the container.
 - **ACA sandbox** (`snapshot: "memory"`, `packages/box-aca`): hibernate is a
   memory and disk snapshot, then the sandbox is deleted; resume creates a
   sandbox from the snapshot (processes, including the agent host, continue)

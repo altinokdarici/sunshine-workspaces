@@ -77,34 +77,4 @@ describe.skipIf(process.env.WORKSPACES_DOCKER_TESTS !== "1")("docker runtime (in
     await rt.destroy(ref);
     expect(() => docker("inspect", ref)).toThrow();
   });
-
-  it("resumes and destroys a legacy commit snapshot", {
-    timeout: 180_000,
-  }, async () => {
-    const key = `${spec.key}-legacy`;
-    const ref = await rt.create({
-      ...spec,
-      key,
-    });
-    created.push(ref);
-    sh(ref, "echo kept > /kept");
-    docker("stop", "-t", "1", ref);
-    const snap = `workspaces-snapshot/it-${key}:1`;
-    docker(
-      "commit",
-      "-c",
-      "LABEL workspaces.managed=true workspaces.snapshot=true workspaces.namespace=it-test workspaces.key=" +
-        key,
-      ref,
-      snap,
-    );
-    docker("rm", ref);
-
-    const box = await rt.resume(snap);
-    created.push(box);
-    expect(sh(box, "cat /kept")).toBe("kept\n");
-    expect(await rt.hibernate(box)).toBe(box);
-    await rt.destroy(box);
-    expect(() => docker("image", "inspect", snap)).toThrow();
-  });
 });
