@@ -16,6 +16,8 @@ The session log (partition `session/<namespace>/<key>`) holds the box's redacted
 
 Claiming sets a message's `heartbeatAt`, and `messages.heartbeat` refreshes it. `messages.complete` is idempotent for the same result and `Conflict` for any other once finished. `core.reaper.sweepLostMessages` fails running messages with no heartbeat for `lostAfterMs` (default 2 min) as `lost: the agent stopped responding`; `core.reaper.sweep` runs every reaper task once, and `startReaperLoop(core.reaper, { intervalMs })` runs it now and on an interval until `stop()`.
 
+When a message finishes (`complete`, or failed as lost), `usage.ts` derives its `usage` from its session events (the lines after its turn marker; the claim stores the log's line count as an internal `sessionOffset`) and the message gets `timings` (queue, run, wall). Box operations (create, hibernate, resume, including failures) are appended to partition `lifecycle/<namespace>/<key>` with their trigger and duration. `core.metrics.get` aggregates both into `WorkspaceMetrics`, including the running/hibernated timeline (`metrics.ts`). See `docs/design/telemetry.md`.
+
 ## Boundaries
 
 No HTTP or other transport concerns. No reading config or env; dependencies are passed in.

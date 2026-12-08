@@ -158,12 +158,14 @@ A read-mostly client of the Workspaces API for operators and users.
 It holds no state of its own, talks only to the Workspaces API, and uses the
 same auth as other callers.
 
-### 6. Telemetry (Azure Monitor) — planned
+### 6. Telemetry and usage
 
-Copilot CLI emits OpenTelemetry, tagged with the workspace key and box ID, to
-Azure Monitor (Application Insights and Log
-Analytics). Services emit their own logs and metrics there too. Dashboards and
-alerts read from it; the Web UI gets consumption through the Workspaces API.
+The service derives per-message usage (tokens, AI credits, premium requests,
+model and tool calls) from the Copilot session events the agent host already
+ships, and records every box operation (create, hibernate, resume) with its
+duration. Both are stored with the workspace and served by
+`GET …/workspaces/{key}/metrics`; the Web UI reads only that. See
+[telemetry.md](telemetry.md).
 
 ### Responsibility summary
 

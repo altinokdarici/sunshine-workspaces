@@ -210,4 +210,71 @@ describe("lost messages", () => {
       },
     });
   });
+
+  it("stores usage from the turn's events and timings when it finishes", async () => {
+    const { core, id, advance, status } = await clocked();
+    await core.messages.appendEvents(ctx, "n", "w", [
+      JSON.stringify({
+        type: "session.usage_record",
+        timestamp: "2026-01-01T00:00:01Z",
+        data: {
+          usage: {
+            model: "m",
+            initiator: "user",
+            cost: 1,
+            duration: 800,
+            inputTokens: 10,
+            outputTokens: 2,
+            copilotUsage: {
+              totalNanoAiu: 1e9,
+            },
+          },
+        },
+      }),
+    ]);
+    advance(5000);
+    await core.messages.complete(ctx, "n", "w", id, {
+      answer: "a",
+    });
+    expect(await status()).toMatchObject({
+      usage: {
+        aic: 1,
+        premiumRequests: 1,
+        llm: {
+          calls: 1,
+        },
+      },
+      timings: {
+        queueMs: 0,
+        runMs: 5000,
+        wallMs: 5000,
+      },
+    });
+    expect(await status()).not.toHaveProperty("sessionOffset");
+
+    // The next message only counts its own events.
+    const next = await core.messages.send(ctx, "n", "w", {
+      text: "again",
+    });
+    const nextId = next.ok ? next.value.id : "";
+    await core.messages.next(ctx, "n", "w", 0);
+    await core.messages.complete(ctx, "n", "w", nextId, {
+      answer: "b",
+    });
+    const list = await core.messages.list(ctx, "n", "w");
+    expect(list.ok && list.value.items[1]?.usage).toBeUndefined();
+    const metrics = await core.metrics.get(ctx, "n", "w");
+    expect(metrics).toMatchObject({
+      ok: true,
+      value: {
+        totals: {
+          messages: 2,
+          done: 2,
+          metered: 1,
+          aic: 1,
+          activeMs: 5000,
+        },
+      },
+    });
+  });
 });

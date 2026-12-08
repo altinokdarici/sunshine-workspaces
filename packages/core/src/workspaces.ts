@@ -9,6 +9,7 @@ import type {
 } from "@workspaces/contract";
 import type { Ctx } from "./ctx.js";
 import { durationMs } from "./duration.js";
+import { recordLifecycle } from "./lifecycle.js";
 import { newBoxToken } from "./messages.js";
 import type { NamespaceDef } from "./namespaces.js";
 import { err, ok, type Result } from "./result.js";
@@ -114,6 +115,7 @@ export const createWorkspaces = ({ store, now, defs, runtimeFor, boxEnv }: Works
       await runtime.destroy(boxRef).catch(() => undefined);
       return err("Conflict", `Workspace '${key}' already exists`);
     }
+    await recordLifecycle(store, now, namespace, key, "create", "api", createdAt);
     return ok(workspace);
   },
 
@@ -190,6 +192,7 @@ export const createWorkspaces = ({ store, now, defs, runtimeFor, boxEnv }: Works
     }
     await store.messages.deleteAll(namespace, key);
     await store.session.deleteAll(namespace, key);
+    await store.lifecycle.deleteAll(namespace, key);
     await store.workspaces.delete(namespace, key, existing.etag);
     return ok(undefined);
   },

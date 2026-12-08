@@ -205,6 +205,28 @@ describe("POST /api/v1/namespaces/:ns/workspaces/:key/hibernate and /resume", ()
   });
 });
 
+describe("GET /api/v1/namespaces/:ns/workspaces/:key/metrics", () => {
+  it("returns the workspace metrics, and 404 for unknown keys", async () => {
+    const app = make();
+    await post(app, "/api/v1/namespaces/team-a/workspaces/w", {});
+    const res = await app.request("/api/v1/namespaces/team-a/workspaces/w/metrics");
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({
+      totals: {
+        messages: 0,
+      },
+      lifecycle: {
+        state: "running",
+        create: {
+          count: 1,
+        },
+      },
+    });
+    const missing = await app.request("/api/v1/namespaces/team-a/workspaces/nope/metrics");
+    expect(missing.status).toBe(404);
+  });
+});
+
 describe("DELETE /api/v1/namespaces/:ns/workspaces/:key", () => {
   it("returns 204 then 404", async () => {
     const app = make();

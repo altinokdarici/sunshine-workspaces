@@ -4,15 +4,18 @@ import {
   type Message,
   type MessageList,
   type MessageResult,
+  type MessageTimings,
   type SendMessage,
   type SessionPage,
   TURN_EVENT,
 } from "@workspaces/contract";
 import type { Ctx } from "./ctx.js";
+import { newId } from "./ids.js";
 import { touch } from "./lifecycle.js";
 import { redactLine } from "./redact.js";
 import { err, ok, type Result } from "./result.js";
-import type { Store, Versioned } from "./store.js";
+import type { Store, StoredMessage, Versioned } from "./store.js";
+import { buildUsage, parseEvent, type SessionEvent } from "./usage.js";
 
 export type MessagesDeps = {
   store: Store;
@@ -38,10 +41,28 @@ export const newBoxToken = () => {
 
 export const hashToken = (token: string) => createHash("sha256").update(token).digest("hex");
 
-let seq = 0;
-/** Sortable id: creation time, a per-process counter, then random bits. */
-const newId = (at: Date) =>
-  `${at.getTime().toString().padStart(15, "0")}-${(seq++ % 1e6).toString().padStart(6, "0")}-${randomBytes(4).toString("hex")}`;
+/** The wire message, without internal fields. */
+export const wireMessage = ({ sessionOffset: _o, ...message }: StoredMessage): Message => message;
+
+const span = (from?: string, to?: string) =>
+  from && to ? Math.max(0, Date.parse(to) - Date.parse(from)) : undefined;
+
+export const timingsOf = (m: Message): MessageTimings => {
+  const timings: MessageTimings = {};
+  const queueMs = span(m.createdAt, m.startedAt);
+  const runMs = span(m.startedAt, m.finishedAt);
+  const wallMs = span(m.createdAt, m.finishedAt);
+  if (queueMs !== undefined) {
+    timings.queueMs = queueMs;
+  }
+  if (runMs !== undefined) {
+    timings.runMs = runMs;
+  }
+  if (wallMs !== undefined) {
+    timings.wallMs = wallMs;
+  }
+  return timings;
+};
 
 const sleep = (ms: number, signal?: AbortSignal) =>
   new Promise<void>((resolve) => {
@@ -67,23 +88,26 @@ export const createMessages = ({
     (await store.workspaces.get(namespace, key)) !== undefined;
 
   /** Returns the running message, or claims the oldest queued one; undefined if none. */
-  const claim = async (namespace: string, key: string): Promise<Message | undefined> => {
+  const claim = async (namespace: string, key: string): Promise<StoredMessage | undefined> => {
     for (;;) {
       const all = await store.messages.list(namespace, key);
       const running = all.find((m) => m.value.status === "running");
       if (running) {
         return running.value;
       }
-      const queued: Versioned<Message> | undefined = all.find((m) => m.value.status === "queued");
+      const queued: Versioned<StoredMessage> | undefined = all.find(
+        (m) => m.value.status === "queued",
+      );
       if (!queued) {
         return undefined;
       }
       const at = now().toISOString();
-      const message: Message = {
+      const message: StoredMessage = {
         ...queued.value,
         status: "running",
         startedAt: at,
         heartbeatAt: at,
+        sessionOffset: await store.session.count(namespace, key),
       };
       if (await store.messages.update(namespace, key, message, queued.etag)) {
         // Starts the turn in the session log, before any of the agent's events for it.
@@ -97,6 +121,64 @@ export const createMessages = ({
         return message;
       }
     }
+  };
+
+  /** The session events of a message: the lines after its turn marker, up to the next one. */
+  const eventsOf = async (
+    namespace: string,
+    key: string,
+    message: StoredMessage,
+  ): Promise<SessionEvent[]> => {
+    if (message.sessionOffset === undefined) {
+      return [];
+    }
+    const events: SessionEvent[] = [];
+    let offset = message.sessionOffset;
+    let inTurn = false;
+    for (;;) {
+      const page = await store.session.read(namespace, key, offset, 2 * 1024 * 1024);
+      for (const line of page.lines) {
+        const event = parseEvent(line);
+        if (!event) {
+          continue;
+        }
+        if (event.type === TURN_EVENT) {
+          if (inTurn) {
+            return events;
+          }
+          inTurn =
+            (
+              event as {
+                messageId?: unknown;
+              }
+            ).messageId === message.id;
+        } else if (inTurn) {
+          events.push(event);
+        }
+      }
+      if (!page.more) {
+        return events;
+      }
+      offset = page.nextOffset;
+    }
+  };
+
+  /** `message` finished: adds its timings and usage. */
+  const finish = async (
+    namespace: string,
+    key: string,
+    message: StoredMessage,
+  ): Promise<StoredMessage> => {
+    const usage = buildUsage(await eventsOf(namespace, key, message));
+    return {
+      ...message,
+      timings: timingsOf(message),
+      ...(usage
+        ? {
+            usage,
+          }
+        : {}),
+    };
   };
 
   return {
@@ -122,7 +204,7 @@ export const createMessages = ({
       // Changes the workspace etag, so a concurrent idle-hibernate check can't miss this message.
       await touch(store, now, namespace, key);
       onQueued?.(namespace, key);
-      return ok(message);
+      return ok(wireMessage(message));
     },
 
     async list(_ctx: Ctx, namespace: string, key: string): Promise<Result<MessageList>> {
@@ -131,7 +213,7 @@ export const createMessages = ({
       }
       const items = await store.messages.list(namespace, key);
       return ok({
-        items: items.map((m) => m.value),
+        items: items.map((m) => wireMessage(m.value)),
       });
     },
 
@@ -169,7 +251,7 @@ export const createMessages = ({
       for (;;) {
         const message = await claim(namespace, key);
         if (message) {
-          return ok(message);
+          return ok(wireMessage(message));
         }
         const left = deadline - Date.now();
         if (left <= 0 || ctx.signal?.aborted) {
@@ -228,12 +310,12 @@ export const createMessages = ({
         if (existing.value.status !== "running") {
           return err("Conflict", `Message '${id}' is ${existing.value.status}, not running`);
         }
-        const message: Message = {
+        const message: StoredMessage = {
           ...existing.value,
           heartbeatAt: now().toISOString(),
         };
         if (await store.messages.update(namespace, key, message, existing.etag)) {
-          return ok(message);
+          return ok(wireMessage(message));
         }
       }
     },
@@ -260,12 +342,12 @@ export const createMessages = ({
               if (m.value.status !== "running" || seen > cutoff) {
                 continue;
               }
-              const message: Message = {
+              const message = await finish(namespace, workspace.key, {
                 ...m.value,
                 status: "failed",
                 error: LOST_ERROR,
                 finishedAt: now().toISOString(),
-              };
+              });
               if (await store.messages.update(namespace, workspace.key, message, m.etag)) {
                 failed++;
               }
@@ -297,12 +379,12 @@ export const createMessages = ({
           ? existing.value.status === "done" && existing.value.answer === result.answer
           : existing.value.status === "failed" && existing.value.error === result.error;
       if (same) {
-        return ok(existing.value);
+        return ok(wireMessage(existing.value));
       }
       if (existing.value.status !== "running") {
         return err("Conflict", `Message '${id}' is ${existing.value.status}, not running`);
       }
-      const message: Message = {
+      const message = await finish(namespace, key, {
         ...existing.value,
         ...("answer" in result
           ? {
@@ -314,12 +396,12 @@ export const createMessages = ({
               error: result.error,
             }),
         finishedAt: now().toISOString(),
-      };
+      });
       if (!(await store.messages.update(namespace, key, message, existing.etag))) {
         return err("Conflict", `Message '${id}' was modified concurrently`);
       }
       await touch(store, now, namespace, key);
-      return ok(message);
+      return ok(wireMessage(message));
     },
   };
 };

@@ -2,6 +2,7 @@ import { type BoxRuntime, type BoxSettings, createFakeRuntime } from "@workspace
 import { createMemoryStore } from "@workspaces/store";
 import { createLifecycle } from "./lifecycle.js";
 import { createMessages } from "./messages.js";
+import { createMetrics } from "./metrics.js";
 import { createNamespaces, type NamespaceDef } from "./namespaces.js";
 import { createReaper } from "./reaper.js";
 import { createStore, type Store } from "./store.js";
@@ -10,6 +11,7 @@ import { createWorkspaces, wire } from "./workspaces.js";
 export type { Ctx } from "./ctx.js";
 export type { Lifecycle, LifecycleReport } from "./lifecycle.js";
 export { LOST_ERROR } from "./messages.js";
+export { boxTimeline, buildWorkspaceMetrics } from "./metrics.js";
 export type { NamespaceDef } from "./namespaces.js";
 export {
   type Reaper,
@@ -18,8 +20,9 @@ export {
   startReaperLoop,
 } from "./reaper.js";
 export type { CoreError, Result } from "./result.js";
-export type { Store, StoredWorkspace, Versioned } from "./store.js";
+export type { Store, StoredMessage, StoredWorkspace, Versioned } from "./store.js";
 export { createStore } from "./store.js";
+export { buildUsage, parseEvent, type SessionEvent, toolFailed } from "./usage.js";
 
 export type CoreDeps = {
   store?: Store;
@@ -108,6 +111,10 @@ export const createCore = ({
       boxEnv,
     }),
     messages,
+    metrics: createMetrics({
+      store,
+      now,
+    }),
     lifecycle,
     reaper: createReaper({
       messages,

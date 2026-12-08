@@ -226,8 +226,33 @@ resume in the background; the `201` doesn't wait for it.
     startedAt?: string;
     heartbeatAt?: string; // last sign of life from the agent while running
     finishedAt?: string;
+    usage?: MessageUsage;   // when finished, if the agent reported session events
+    timings?: { queueMs?: number; runMs?: number; wallMs?: number }; // when finished
   }[];
 }
+```
+
+`usage` is computed from the message's Copilot session events when it
+finishes (see [telemetry.md](telemetry.md)):
+
+```ts
+type MessageUsage = {
+  aic: number;              // AI credits = nanoAiu / 1e9
+  nanoAiu: number;
+  premiumRequests: number;  // model multipliers of user-initiated calls only
+  tokens: Tokens;           // { input, output, cacheRead, cacheWrite, reasoning }; input includes cacheRead
+  llm: { calls: number; userCalls: number; agentCalls: number; latency: Latency };
+  models: { model: string; calls: number; tokens: Tokens; nanoAiu: number; latency: Latency }[]; // ≤ 8
+  tools: { tool: string; calls: number; failures: number; latency: Latency }[];                  // ≤ 32
+  toolCalls: number;
+  toolFailures: number;     // success: false or a non-zero shell exit code
+  subagents: number;
+  errors: number;           // session.error + abort
+  aborted: boolean;
+  copilotVersion?: string;
+};
+// Histogram over 250, 500, 1000, 2000, 3000, 5000, 8000, 13000, 21000, 34000, 55000 ms and +Inf
+type Latency = { count; sumMs; minMs; maxMs; buckets: number[12]; p50Ms; p95Ms };
 ```
 
 #### `GET /workspaces/{key}/session?offset=N`
@@ -242,15 +267,48 @@ The agent's redacted session log (Copilot `events.jsonl` lines plus
 Deleting a workspace deletes its messages and session log. Planned: `payload`,
 `idempotencyKey` and paging.
 
-### Usage (planned)
+### Metrics
 
-#### `GET /workspaces/{key}/usage`
+#### `GET /workspaces/{key}/metrics`
 
-Usage for one workspace. Query and response shape TBD.
+Usage and box lifecycle of one workspace, computed from stored messages and
+lifecycle events (never from a telemetry backend):
 
-#### `GET /usage`
+```ts
+// Response: 200, or 404
+{
+  totals: {
+    messages; done; failed; active; metered; aborted;   // counts; metered = with usage
+    aic; nanoAiu; premiumRequests; tokens: Tokens; cacheHitRate: number | null;
+    llmCalls; userCalls; agentCalls; toolCalls; toolFailures; subagents; errors;
+    activeMs; wallMs; queueMs;                          // sums of the message timings
+  };
+  byMessage: { id; text /* ≤ 120 chars */; status; createdAt; startedAt?; finishedAt?; error?;
+               usage?: MessageUsage; timings }[];     // oldest first
+  byModel: ModelUsage[];  // merged, ≤ 8
+  byTool: ToolUsage[];    // merged, ≤ 32
+  llmLatency: Latency;
+  lifecycle: {
+    state: "running" | "hibernated";
+    events: {             // oldest first
+      id: string;
+      kind: "create" | "hibernate" | "resume";
+      trigger: "api" | "idle" | "message" | "retry";
+      startedAt: string; finishedAt: string; durationMs: number;
+      ok: boolean; error?: string;
+    }[];
+    segments: { state: "running" | "hibernated"; from: string; to?: string; durationMs: number;
+                messages: number }[];                  // the last one is open (no `to`)
+    create: StatPair; resume: StatPair; hibernate: StatPair; // { count, p50Ms?, maxMs? }
+    runningMs: number;
+    hibernatedMs: number;
+  };
+}
+```
 
-Usage for the whole namespace. Query and response shape TBD.
+#### `GET /metrics` (planned)
+
+Usage for the whole namespace.
 
 ## Errors
 

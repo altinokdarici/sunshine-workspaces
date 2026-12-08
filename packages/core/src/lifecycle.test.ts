@@ -98,6 +98,31 @@ describe("lifecycle", () => {
     await core.lifecycle.settle();
     expect(await state()).toBe("ready");
     expect(fake.boxes.size).toBe(1);
+    const metrics = await core.metrics.get(ctx, "n", "w");
+    expect(
+      metrics.ok &&
+        metrics.value.lifecycle.events.map((e) => [
+          e.kind,
+          e.trigger,
+          e.ok,
+        ]),
+    ).toEqual([
+      [
+        "create",
+        "api",
+        true,
+      ],
+      [
+        "hibernate",
+        "api",
+        true,
+      ],
+      [
+        "resume",
+        "api",
+        true,
+      ],
+    ]);
 
     await core.workspaces.delete(ctx, "n", "w");
     await core.lifecycle.settle();
