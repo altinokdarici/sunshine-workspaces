@@ -658,6 +658,28 @@ describe("buildView", () => {
         prompt: "prompt m1",
       });
     });
+
+    it("says a lost turn was lost, with or without a transcript", () => {
+      const lost = msg("m1", "failed", {
+        error: "lost: the agent stopped responding",
+      });
+      for (const v of [
+        view(
+          [],
+          [
+            lost,
+          ],
+        ),
+        view(lines, [
+          lost,
+        ]),
+      ]) {
+        expect(v.items.at(-1)).toMatchObject({
+          kind: "error",
+          text: "Turn lost: the agent stopped responding",
+        });
+      }
+    });
   });
 
   it("gives queued messages without a marker a turn after the logged ones", () => {

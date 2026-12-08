@@ -1,10 +1,18 @@
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import type { Message } from "@workspaces/contract";
 import { afterEach, describe, expect, it } from "vitest";
-import { createAgentHost, sessionIdFor } from "./host.js";
+import { createAgentHost, RESTARTED_ERROR, sessionIdFor } from "./host.js";
 
 type Call = {
   method: string;
@@ -30,7 +38,8 @@ const fakeService = async (
         auth: req.headers.authorization,
         body,
       });
-      const handler = script.shift();
+      // Heartbeats are answered without consuming the script.
+      const handler = req.url?.endsWith("/heartbeat") ? undefined : script.shift();
       if (handler) {
         handler(req, res, body);
       } else {
@@ -102,6 +111,7 @@ const setup = async (
     copilotHome: home,
     workDir: home,
     waitSeconds: 1,
+    heartbeatMs: 50,
     log: () => undefined,
   });
   return {
@@ -205,7 +215,7 @@ describe("agent host", () => {
         ],
       },
     ]);
-    expect(readFileSync(join(home, "workspaces-events-offset"), "utf8")).toBe("77");
+    expect(readFileSync(join(home, ".ws", "events-offset"), "utf8")).toBe("77");
   });
 
   it("starts the Copilot session on the first turn and resumes it later", async () => {
@@ -242,5 +252,83 @@ describe("agent host", () => {
       `-p two --allow-all --no-ask-user --no-auto-update --silent --resume=${id}\n`,
     );
     expect(readFileSync(join(home, "workspaces-session-started"), "utf8")).toBe(id);
+  });
+
+  it("fails a turn re-delivered after a restart instead of running it again", async () => {
+    const { svc, host, home } = await setup(
+      [
+        json(message("one")),
+        json({}),
+        json({
+          ...message("two"),
+          id: "m2",
+        }),
+        json({}),
+      ],
+      'touch "ran-$1"; echo "$1"',
+    );
+    mkdirSync(join(home, ".ws"));
+    writeFileSync(
+      join(home, ".ws", "current.json"),
+      JSON.stringify({
+        messageId: "m1",
+      }),
+    );
+    await host.step();
+    expect(existsSync(join(home, "ran-one"))).toBe(false);
+    expect(svc.calls[1]).toMatchObject({
+      url: "/internal/v1/namespaces/ns/workspaces/k1/messages/m1/result",
+    });
+    expect(JSON.parse(svc.calls[1]?.body ?? "")).toEqual({
+      error: RESTARTED_ERROR,
+    });
+    expect(existsSync(join(home, ".ws", "current.json"))).toBe(false);
+
+    // The loop carries on with the next message as usual.
+    await host.step();
+    expect(existsSync(join(home, "ran-two"))).toBe(true);
+    expect(existsSync(join(home, ".ws", "current.json"))).toBe(false);
+  });
+
+  it("marks the turn in progress and heartbeats while it runs", async () => {
+    const { svc, host, home } = await setup(
+      [
+        json(message("x")),
+        json({}),
+      ],
+      "cat .ws/current.json > seen; sleep 0.3; echo ok",
+    );
+    await host.step();
+    expect(JSON.parse(readFileSync(join(home, "seen"), "utf8"))).toEqual({
+      messageId: "m1",
+    });
+    expect(svc.calls.some((c) => c.url.endsWith("/messages/m1/heartbeat"))).toBe(true);
+  });
+
+  it("retries the result until the service is back", async () => {
+    const { svc, host } = await setup(
+      [
+        json(message("x")),
+        (_req, res) => res.writeHead(503).end(),
+        (_req, res) => res.writeHead(502).end(),
+        json({}),
+      ],
+      "echo ok",
+    );
+    await host.step();
+    expect(svc.calls.filter((c) => c.url.endsWith("/result"))).toHaveLength(3);
+  });
+
+  it("drops a result the service refuses with 409", async () => {
+    const { svc, host, home } = await setup(
+      [
+        json(message("x")),
+        (_req, res) => res.writeHead(409).end("lost"),
+      ],
+      "echo ok",
+    );
+    expect(await host.step()).toBe(true);
+    expect(svc.calls.filter((c) => c.url.endsWith("/result"))).toHaveLength(1);
+    expect(existsSync(join(home, ".ws", "current.json"))).toBe(false);
   });
 });

@@ -1,5 +1,6 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import {
+  LOST_PREFIX,
   type Message,
   type MessageList,
   type MessageResult,
@@ -17,7 +18,11 @@ export type MessagesDeps = {
   now: () => Date;
   /** How often a long-poll re-checks the store. */
   pollIntervalMs?: number;
+  /** A running message with no heartbeat for this long is failed as lost. */
+  lostAfterMs?: number;
 };
+
+export const LOST_ERROR = `${LOST_PREFIX} the agent stopped responding`;
 
 /** A new random box token and the hash stored on the workspace record. */
 export const newBoxToken = () => {
@@ -48,7 +53,12 @@ const sleep = (ms: number, signal?: AbortSignal) =>
     });
   });
 
-export const createMessages = ({ store, now, pollIntervalMs = 250 }: MessagesDeps) => {
+export const createMessages = ({
+  store,
+  now,
+  pollIntervalMs = 250,
+  lostAfterMs = 120_000,
+}: MessagesDeps) => {
   const exists = async (namespace: string, key: string) =>
     (await store.workspaces.get(namespace, key)) !== undefined;
 
@@ -64,10 +74,12 @@ export const createMessages = ({ store, now, pollIntervalMs = 250 }: MessagesDep
       if (!queued) {
         return undefined;
       }
+      const at = now().toISOString();
       const message: Message = {
         ...queued.value,
         status: "running",
-        startedAt: now().toISOString(),
+        startedAt: at,
+        heartbeatAt: at,
       };
       if (await store.messages.update(namespace, key, message, queued.etag)) {
         // Starts the turn in the session log, before any of the agent's events for it.
@@ -194,6 +206,73 @@ export const createMessages = ({ store, now, pollIntervalMs = 250 }: MessagesDep
       return ok(await store.session.read(namespace, key, offset, 2 * 1024 * 1024));
     },
 
+    /** The agent host is still working on a running message. */
+    async heartbeat(
+      _ctx: Ctx,
+      namespace: string,
+      key: string,
+      id: string,
+    ): Promise<Result<Message>> {
+      for (;;) {
+        const existing = await store.messages.get(namespace, key, id);
+        if (!existing) {
+          return err("NotFound", `Message '${id}' not found`);
+        }
+        if (existing.value.status !== "running") {
+          return err("Conflict", `Message '${id}' is ${existing.value.status}, not running`);
+        }
+        const message: Message = {
+          ...existing.value,
+          heartbeatAt: now().toISOString(),
+        };
+        if (await store.messages.update(namespace, key, message, existing.etag)) {
+          return ok(message);
+        }
+      }
+    },
+
+    /**
+     * Fails running messages with no heartbeat for `lostAfterMs`: the agent
+     * host died (and its agent with it). Returns how many were failed.
+     */
+    async sweepLost(_ctx: Ctx, namespaces: Iterable<string>): Promise<Result<number>> {
+      const cutoff = now().getTime() - lostAfterMs;
+      let failed = 0;
+      for (const namespace of namespaces) {
+        let after: string | undefined;
+        for (;;) {
+          const page = await store.workspaces.list(namespace, {
+            after,
+            limit: 100,
+          });
+          for (const workspace of page) {
+            for (const m of await store.messages.list(namespace, workspace.key)) {
+              const seen = Date.parse(
+                m.value.heartbeatAt ?? m.value.startedAt ?? m.value.createdAt,
+              );
+              if (m.value.status !== "running" || seen > cutoff) {
+                continue;
+              }
+              const message: Message = {
+                ...m.value,
+                status: "failed",
+                error: LOST_ERROR,
+                finishedAt: now().toISOString(),
+              };
+              if (await store.messages.update(namespace, workspace.key, message, m.etag)) {
+                failed++;
+              }
+            }
+          }
+          after = page.at(-1)?.key;
+          if (page.length < 100) {
+            break;
+          }
+        }
+      }
+      return ok(failed);
+    },
+
     async complete(
       _ctx: Ctx,
       namespace: string,
@@ -204,6 +283,14 @@ export const createMessages = ({ store, now, pollIntervalMs = 250 }: MessagesDep
       const existing = await store.messages.get(namespace, key, id);
       if (!existing) {
         return err("NotFound", `Message '${id}' not found`);
+      }
+      // A retried post of the same result (e.g. the first reply was lost) succeeds again.
+      const same =
+        "answer" in result
+          ? existing.value.status === "done" && existing.value.answer === result.answer
+          : existing.value.status === "failed" && existing.value.error === result.error;
+      if (same) {
+        return ok(existing.value);
       }
       if (existing.value.status !== "running") {
         return err("Conflict", `Message '${id}' is ${existing.value.status}, not running`);

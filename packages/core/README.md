@@ -12,6 +12,8 @@ Messages live in partition `messages/<namespace>/<key>` with ids that sort by cr
 
 The session log (partition `session/<namespace>/<key>`) holds the box's redacted `events.jsonl` lines (`redact.ts`), appended in chunks under a CAS'd line count. Claiming a message appends a `workspaces.turn` marker; the same type from the box is dropped. `messages.session` reads pages by line offset.
 
+Claiming sets a message's `heartbeatAt`, and `messages.heartbeat` refreshes it. `messages.complete` is idempotent for the same result and `Conflict` for any other once finished. `core.reaper.sweepLostMessages` fails running messages with no heartbeat for `lostAfterMs` (default 2 min) as `lost: the agent stopped responding`; `core.reaper.sweep` runs every reaper task once, and `startReaperLoop(core.reaper, { intervalMs })` runs it now and on an interval until `stop()`.
+
 ## Boundaries
 
 No HTTP or other transport concerns. No reading config or env; dependencies are passed in.

@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { open, stat } from "node:fs/promises";
 import { join } from "node:path";
 import type { Message, MessageResult } from "@workspaces/contract";
@@ -16,8 +16,11 @@ export type HostOptions = {
   /** Where the session marker lives (COPILOT_HOME). */
   copilotHome: string;
   workDir: string;
+  /** The host's own state (turn marker, events offset). Defaults to `<workDir>/.ws`. */
+  stateDir?: string;
   waitSeconds?: number;
   shipIntervalMs?: number;
+  heartbeatMs?: number;
   log?: (line: string) => void;
   signal?: AbortSignal;
 };
@@ -32,6 +35,10 @@ const TAIL = 4000;
 const CHUNK = 1024 * 1024;
 /** How often events are shipped while a turn runs. */
 const SHIP_INTERVAL_MS = 2000;
+/** How often a running turn tells the service it is still alive. */
+const HEARTBEAT_MS = 30_000;
+
+export const RESTARTED_ERROR = "lost: the agent host restarted during the turn";
 
 /** A stable UUID (v5-shaped) derived from the workspace, used as the Copilot session id. */
 export const sessionIdFor = (workspace: string) => {
@@ -106,7 +113,29 @@ export const createAgentHost = (opts: HostOptions) => {
   const sessionId = sessionIdFor(opts.workspace);
   const marker = join(opts.copilotHome, "workspaces-session-started");
   const eventsFile = join(opts.copilotHome, "session-state", sessionId, "events.jsonl");
-  const offsetFile = join(opts.copilotHome, "workspaces-events-offset");
+  const stateDir = opts.stateDir ?? join(opts.workDir, ".ws");
+  const offsetFile = join(stateDir, "events-offset");
+  /** Where boxes made before the state dir kept the offset. */
+  const legacyOffsetFile = join(opts.copilotHome, "workspaces-events-offset");
+  /** `{messageId}` of the turn in progress; outlives the process, so a restart can tell. */
+  const currentFile = join(stateDir, "current.json");
+  const writeState = (file: string, content: string) => {
+    mkdirSync(stateDir, {
+      recursive: true,
+    });
+    writeFileSync(file, content);
+  };
+  const readCurrent = (): string | undefined => {
+    try {
+      return (
+        JSON.parse(readFileSync(currentFile, "utf8")) as {
+          messageId?: string;
+        }
+      ).messageId;
+    } catch {
+      return undefined;
+    }
+  };
 
   /** Runs the agent for one prompt. Copilot CLI resumes the same session across turns. */
   const runAgent = async (text: string): Promise<Outcome> => {
@@ -175,7 +204,8 @@ export const createAgentHost = (opts: HostOptions) => {
     return (await res.json()) as Message;
   };
 
-  const report = async (id: string, result: MessageResult) => {
+  /** Resolves `true` once the service has the result (or has refused it for good). */
+  const report = async (id: string, result: MessageResult): Promise<true> => {
     const res = await fetch(`${base}/messages/${encodeURIComponent(id)}/result`, {
       method: "POST",
       headers: {
@@ -184,15 +214,32 @@ export const createAgentHost = (opts: HostOptions) => {
       },
       body: JSON.stringify(result),
     });
-    // 409: already finished (e.g. reported before a restart); nothing to do.
-    if (!res.ok && res.status !== 409) {
+    // 409: the service already finished it differently (e.g. failed it as lost); nothing to do.
+    if (res.status === 409) {
+      log(`message ${id}: result dropped (${await res.text()})`);
+      return true;
+    }
+    if (!res.ok) {
       throw new Error(`result: ${res.status} ${await res.text()}`);
+    }
+    return true;
+  };
+
+  const heartbeat = async (id: string) => {
+    const res = await fetch(`${base}/messages/${encodeURIComponent(id)}/heartbeat`, {
+      method: "POST",
+      headers,
+    });
+    if (!res.ok) {
+      throw new Error(`heartbeat: ${res.status} ${await res.text()}`);
     }
   };
 
   const readOffset = () => {
     try {
-      return Number(readFileSync(offsetFile, "utf8")) || 0;
+      return (
+        Number(readFileSync(existsSync(offsetFile) ? offsetFile : legacyOffsetFile, "utf8")) || 0
+      );
     } catch {
       return 0;
     }
@@ -255,10 +302,7 @@ export const createAgentHost = (opts: HostOptions) => {
         throw new Error(`events: ${res.status} ${await res.text()}`);
       }
       offset += end + 1;
-      mkdirSync(opts.copilotHome, {
-        recursive: true,
-      });
-      writeFileSync(offsetFile, String(offset));
+      writeState(offsetFile, String(offset));
     }
   };
 
@@ -285,7 +329,34 @@ export const createAgentHost = (opts: HostOptions) => {
     if (!message) {
       return false;
     }
+    const current = readCurrent();
+    if (current === message.id) {
+      // Re-delivered after this host restarted mid-turn: the agent died with the old process.
+      log(`message ${message.id}: lost in a restart`);
+      await retry("events", shipEvents);
+      if (
+        await retry("report", () =>
+          report(message.id, {
+            error: RESTARTED_ERROR,
+          }),
+        )
+      ) {
+        rmSync(currentFile, {
+          force: true,
+        });
+      }
+      return true;
+    }
+    writeState(
+      currentFile,
+      JSON.stringify({
+        messageId: message.id,
+      }),
+    );
     log(`message ${message.id}: running`);
+    const beat = setInterval(() => {
+      heartbeat(message.id).catch((e) => log(`heartbeat failed (${(e as Error).message})`));
+    }, opts.heartbeatMs ?? HEARTBEAT_MS);
     let shipping = false;
     const timer = setInterval(() => {
       if (shipping) {
@@ -300,6 +371,7 @@ export const createAgentHost = (opts: HostOptions) => {
     }, opts.shipIntervalMs ?? SHIP_INTERVAL_MS);
     const outcome = await runAgent(message.text);
     clearInterval(timer);
+    clearInterval(beat);
     while (shipping) {
       await sleep(20);
     }
@@ -312,7 +384,11 @@ export const createAgentHost = (opts: HostOptions) => {
         : {
             error: `exit ${outcome.exitCode}: ${outcome.stderr.slice(-TAIL)}`,
           };
-    await retry("report", () => report(message.id, result));
+    if (await retry("report", () => report(message.id, result))) {
+      rmSync(currentFile, {
+        force: true,
+      });
+    }
     log(`message ${message.id}: ${"answer" in result ? "done" : "failed"}`);
     return true;
   };

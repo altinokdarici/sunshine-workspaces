@@ -121,6 +121,8 @@ export const Message = z.object({
   error: z.string().optional(),
   createdAt: z.string(),
   startedAt: z.string().optional(),
+  /** Last sign of life from the agent host while running (claim or heartbeat). */
+  heartbeatAt: z.string().optional(),
   finishedAt: z.string().optional(),
 });
 export type Message = z.infer<typeof Message>;
@@ -168,6 +170,9 @@ export const SessionPage = z.object({
   more: z.boolean(),
 });
 export type SessionPage = z.infer<typeof SessionPage>;
+
+/** Error prefix for messages the service gave up on because the agent went away. */
+export const LOST_PREFIX = "lost:";
 
 /** The marker the service writes when a message is claimed; boxes may not send it. */
 export const TURN_EVENT = "workspaces.turn";

@@ -124,3 +124,90 @@ describe("redactLine", () => {
     });
   });
 });
+
+describe("lost messages", () => {
+  const clocked = async () => {
+    let t = Date.parse("2026-01-01T00:00:00Z");
+    const core = createCore({
+      now: () => new Date(t),
+      namespaces,
+    });
+    await core.workspaces.create(ctx, "n", "w", {});
+    const sent = await core.messages.send(ctx, "n", "w", {
+      text: "hi",
+    });
+    const id = sent.ok ? sent.value.id : "";
+    await core.messages.next(ctx, "n", "w", 0);
+    return {
+      core,
+      id,
+      advance: (ms: number) => {
+        t += ms;
+      },
+      status: async () => {
+        const list = await core.messages.list(ctx, "n", "w");
+        return list.ok ? list.value.items[0] : undefined;
+      },
+    };
+  };
+
+  it("fails running messages whose heartbeat is older than two minutes", async () => {
+    const { core, id, advance, status } = await clocked();
+    advance(90_000);
+    expect(await core.messages.heartbeat(ctx, "n", "w", id)).toMatchObject({
+      ok: true,
+    });
+    advance(90_000);
+    expect(await core.reaper.sweepLostMessages(ctx)).toEqual({
+      ok: true,
+      value: 0,
+    });
+    advance(60_000);
+    expect(await core.reaper.sweepLostMessages(ctx)).toEqual({
+      ok: true,
+      value: 1,
+    });
+    expect(await status()).toMatchObject({
+      status: "failed",
+      error: "lost: the agent stopped responding",
+    });
+    expect((await core.messages.heartbeat(ctx, "n", "w", id)).ok).toBe(false);
+  });
+
+  it("accepts the same result twice but not one for a lost message", async () => {
+    const { core, id } = await clocked();
+    const done = await core.messages.complete(ctx, "n", "w", id, {
+      answer: "a",
+    });
+    expect(done.ok).toBe(true);
+    expect(
+      await core.messages.complete(ctx, "n", "w", id, {
+        answer: "a",
+      }),
+    ).toEqual(done);
+    expect(
+      await core.messages.complete(ctx, "n", "w", id, {
+        answer: "b",
+      }),
+    ).toMatchObject({
+      ok: false,
+      error: {
+        kind: "Conflict",
+      },
+    });
+
+    const lost = await clocked();
+    lost.advance(121_000);
+    await lost.core.reaper.sweepLostMessages(ctx);
+    expect(
+      await lost.core.messages.complete(ctx, "n", "w", lost.id, {
+        answer: "late",
+      }),
+    ).toMatchObject({
+      ok: false,
+      error: {
+        kind: "Conflict",
+      },
+    });
+  });
+});
