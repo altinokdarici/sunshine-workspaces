@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { serve } from "@hono/node-server";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { type BoxRuntime, type BoxSettings, createFakeRuntime } from "@workspaces/box";
+import { AcaBoxSettings, checkServiceUrl, createAcaRuntime } from "@workspaces/box-aca";
 import {
   createDockerRuntime,
   DEFAULT_SOCKET_PATH,
@@ -88,9 +89,29 @@ const namespaces = (() => {
   }
 })();
 
-// One runtime per box type (and Docker socket), shared by every namespace using it.
+if (namespaces.some((ns) => ns.box.type === "aca-sandbox")) {
+  const urlError = checkServiceUrl(internalUrl);
+  if (urlError) {
+    log("error", `${urlError}; set WORKSPACES_INTERNAL_URL to the service's public https URL`);
+    process.exit(1);
+  }
+}
+
+// One runtime per box type (and Docker socket or sandbox group), shared by every namespace using it.
 const runtimes = new Map<string, BoxRuntime>();
 const runtimeFor = (box: BoxSettings): BoxRuntime => {
+  if (box.type === "aca-sandbox") {
+    const settings = AcaBoxSettings.parse(box);
+    const id = JSON.stringify(settings);
+    let runtime = runtimes.get(id);
+    if (!runtime) {
+      runtime = createAcaRuntime({
+        settings,
+      });
+      runtimes.set(id, runtime);
+    }
+    return runtime;
+  }
   const docker = box.type === "docker" ? DockerBoxSettings.parse(box) : undefined;
   const socketPath = docker?.socketPath ?? DEFAULT_SOCKET_PATH;
   const network = docker?.network;

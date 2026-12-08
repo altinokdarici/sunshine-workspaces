@@ -126,6 +126,25 @@ describe("parseConfig", () => {
       },
     ],
     [
+      "an aca-sandbox box with an unsupported size",
+      {
+        namespaces: {
+          a: {
+            box: {
+              type: "aca-sandbox",
+              image: "img",
+              subscription: "s",
+              resourceGroup: "rg",
+              region: "westus2",
+              sandboxGroup: "g",
+              cpu: "2",
+              memory: "8Gi",
+            },
+          },
+        },
+      },
+    ],
+    [
       "an invalid ttl",
       {
         namespaces: {

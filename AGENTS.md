@@ -17,6 +17,7 @@ box and drives the agent. A web UI shows workspaces and their activity.
 - `packages/contract` — wire schemas shared by server, web and clients.
 - `packages/box` — `BoxRuntime` interface (create/exec/destroy), `BoxSettings`, and the in-memory `fake` box type used by core. No I/O.
 - `packages/box-docker` — `docker` box type: `BoxRuntime` on the local Docker Engine plus its settings schema. New box types are new packages.
+- `packages/box-aca` — `aca-sandbox` box type: `BoxRuntime` on Azure Container Apps sandboxes (memory snapshots) plus its settings schema.
 - `packages/store` — key-value `Backend` interface (get/batch/list with etags), an in-memory backend and a shared contract test suite. No I/O.
 - `packages/store-sqlite` — `Backend` on SQLite (`node:sqlite`); the server's default.
 - `packages/telemetry` — optional OpenTelemetry export (OTLP) of requests, messages, box operations and metrics; off without `OTEL_EXPORTER_OTLP_ENDPOINT`.
