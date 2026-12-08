@@ -1,5 +1,5 @@
 import { request } from "node:http";
-import type { BoxRef, BoxRuntime, ExecResult } from "@workspaces/box";
+import type { BoxRef, BoxRuntime } from "@workspaces/box";
 import { z } from "zod";
 
 export const DEFAULT_SOCKET_PATH = "/var/run/docker.sock";
@@ -33,29 +33,6 @@ const isSnapshotRef = (ref: BoxRef) => ref.startsWith(SNAPSHOT_PREFIX);
 type Response = {
   status: number;
   body: Buffer;
-};
-
-/** Splits Docker's multiplexed attach stream (8-byte frame headers) into stdout/stderr. */
-export const demux = (
-  buf: Buffer,
-): {
-  stdout: string;
-  stderr: string;
-} => {
-  const out: Buffer[] = [];
-  const err: Buffer[] = [];
-  let i = 0;
-  while (i + 8 <= buf.length) {
-    const type = buf[i];
-    const size = buf.readUInt32BE(i + 4);
-    const chunk = buf.subarray(i + 8, i + 8 + size);
-    (type === 2 ? err : out).push(chunk);
-    i += 8 + size;
-  }
-  return {
-    stdout: Buffer.concat(out).toString("utf8"),
-    stderr: Buffer.concat(err).toString("utf8"),
-  };
 };
 
 export const createDockerRuntime = ({
@@ -246,33 +223,6 @@ export const createDockerRuntime = ({
           "workspaces.key": spec.key,
         },
       );
-    },
-
-    async exec(ref, argv): Promise<ExecResult> {
-      const exec = await json<{
-        Id: string;
-      }>("POST", `/containers/${encodeURIComponent(ref)}/exec`, {
-        AttachStdout: true,
-        AttachStderr: true,
-        Cmd: argv,
-      });
-      if (!exec) {
-        throw new Error("exec create returned no id");
-      }
-      const res = await call("POST", `/exec/${exec.Id}/start`, {
-        Detach: false,
-        Tty: false,
-      });
-      if (res.status >= 400) {
-        throw new Error(`exec start: ${res.status} ${res.body.toString("utf8")}`);
-      }
-      const info = await json<{
-        ExitCode: number;
-      }>("GET", `/exec/${exec.Id}/json`);
-      return {
-        exitCode: info?.ExitCode ?? -1,
-        ...demux(res.body),
-      };
     },
 
     async destroy(ref) {

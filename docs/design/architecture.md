@@ -63,7 +63,7 @@ Compute abstraction. Gives Workspaces a durable box without exposing the
 backend.
 
 **Implemented today:** a `BoxRuntime` interface (`@workspaces/box`) with
-`create`, `exec` and `destroy`. Each box type is its own package that exports
+`create`, `hibernate`, `resume` and `destroy`. Each box type is its own package that exports
 a runtime factory and a zod schema for its settings; the server's config
 validates each namespace's `box` against them. Types today: `docker`
 (`@workspaces/box-docker`: a `sleep infinity` container labelled
