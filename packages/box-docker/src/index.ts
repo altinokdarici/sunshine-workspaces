@@ -20,18 +20,6 @@ export type DockerRuntimeOptions = {
 };
 
 const MANAGED = "workspaces.managed";
-/**
- * Legacy: boxes used to hibernate with `docker commit` to a
- * `workspaces-snapshot/<name>:<n>` image labelled `workspaces.snapshot=true`.
- * Those refs still resume, and destroy still removes the images.
- */
-const SNAPSHOT = "workspaces.snapshot";
-/** On a container resumed from a legacy snapshot: the image it runs from. */
-const SNAPSHOT_IMAGE = "workspaces.snapshot.image";
-const SNAPSHOT_PREFIX = "workspaces-snapshot/";
-
-const isSnapshotRef = (ref: BoxRef) => ref.startsWith(SNAPSHOT_PREFIX);
-
 type Response = {
   status: number;
   body: Buffer;
@@ -96,52 +84,12 @@ export const createDockerRuntime = ({
     Name?: string;
     Config: {
       Labels: Labels;
-      Env?: string[] | null;
     };
   };
   const inspectContainer = (id: string) =>
     json<Inspected>("GET", `/containers/${encodeURIComponent(id)}/json`, undefined, true);
   const inspectImage = (name: string) =>
     json<Inspected>("GET", `/images/${encodeURIComponent(name)}/json`, undefined, true);
-
-  /** Removes a managed image by name or id; resolves if it is already gone. */
-  const removeImage = async (name: string) => {
-    const info = await inspectImage(name);
-    if (!info) {
-      return;
-    }
-    if (!isManaged(info.Config.Labels)) {
-      throw new Error(`refusing to remove unmanaged image ${name}`);
-    }
-    await json("DELETE", `/images/${encodeURIComponent(name)}?force=true`, undefined, true);
-  };
-
-  /** Removes every snapshot image of one workspace, newest (children) first. */
-  const removeSnapshots = async (labels: Labels) => {
-    const namespace = labels?.["workspaces.namespace"];
-    const key = labels?.["workspaces.key"];
-    if (namespace === undefined || key === undefined) {
-      return;
-    }
-    const filters = JSON.stringify({
-      label: [
-        `${MANAGED}=true`,
-        `${SNAPSHOT}=true`,
-        `workspaces.namespace=${namespace}`,
-        `workspaces.key=${key}`,
-      ],
-    });
-    const images =
-      (await json<
-        {
-          Id: string;
-          Created: number;
-        }[]
-      >("GET", `/images/json?filters=${encodeURIComponent(filters)}`)) ?? [];
-    for (const image of images.sort((a, b) => b.Created - a.Created)) {
-      await removeImage(image.Id);
-    }
-  };
 
   const removeContainer = async (id: string) => {
     const info = await inspectContainer(id);
@@ -231,23 +179,10 @@ export const createDockerRuntime = ({
     },
 
     async destroy(ref) {
-      if (isSnapshotRef(ref)) {
-        const info = await inspectImage(ref);
-        if (info) {
-          await removeSnapshots(info.Config.Labels);
-        }
-        return;
-      }
-      const labels = await removeContainer(ref);
-      if (labels) {
-        await removeSnapshots(labels);
-      }
+      await removeContainer(ref);
     },
 
     async hibernate(ref) {
-      if (isSnapshotRef(ref)) {
-        return ref;
-      }
       const info = await inspectContainer(ref);
       if (!info) {
         throw new Error(`no container ${ref}`);
@@ -261,26 +196,13 @@ export const createDockerRuntime = ({
     },
 
     async resume(ref) {
-      if (!isSnapshotRef(ref)) {
-        const info = await inspectContainer(ref);
-        if (!info || !isManaged(info.Config.Labels)) {
-          throw new Error(`no container ${ref}`);
-        }
-        // Reruns the image's command, i.e. the agent host. 304 (already running) is fine.
-        await json("POST", `/containers/${encodeURIComponent(info.Id)}/start`);
-        return info.Id;
+      const info = await inspectContainer(ref);
+      if (!info || !isManaged(info.Config.Labels)) {
+        throw new Error(`no container ${ref}`);
       }
-      // Legacy: boxes hibernated by `docker commit` before stop/start resume from their image.
-      const info = await inspectImage(ref);
-      const labels = info?.Config.Labels ?? {};
-      if (!info || !isManaged(labels) || labels[SNAPSHOT] !== "true") {
-        throw new Error(`no snapshot image ${ref}`);
-      }
-      return run(ref, info.Config.Env ?? [], {
-        ...labels,
-        [SNAPSHOT]: "false",
-        [SNAPSHOT_IMAGE]: ref,
-      });
+      // Reruns the image's command, i.e. the agent host. 304 (already running) is fine.
+      await json("POST", `/containers/${encodeURIComponent(info.Id)}/start`);
+      return info.Id;
     },
   };
 };
