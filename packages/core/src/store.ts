@@ -1,6 +1,14 @@
 import type { BoxRef, BoxSettings } from "@workspaces/box";
 import type { LifecycleEvent, Message, Workspace, WorkspaceState } from "@workspaces/contract";
 import { type Backend, isStoreConflict, type Json, type Op } from "@workspaces/store";
+import {
+  createAggregates,
+  isFinished,
+  isInternalKey,
+  OUTBOX_PREFIX,
+  STATES_KEY,
+  type StateCounts,
+} from "./aggregates.js";
 
 /** Internal record: the wire `Workspace` plus fields never sent to clients. */
 export type StoredWorkspace = Workspace & {
@@ -59,6 +67,13 @@ export type Store = {
     /** All messages of a workspace, oldest first, with their etags. */
     list(namespace: string, key: string): Promise<Versioned<StoredMessage>[]>;
     deleteAll(namespace: string, key: string): Promise<void>;
+  };
+  /** Running per-namespace totals, maintained by the writes above. */
+  aggregates: ReturnType<typeof createAggregates> & {
+    /** Workspace count per state, from a counter kept with every workspace write. */
+    states(namespace: string): Promise<StateCounts>;
+    /** Applies any finished messages of a workspace not yet counted. */
+    backfillWorkspace(namespace: string, key: string): Promise<void>;
   };
   /** Append-only redacted session log, one partition per workspace. Offsets count lines. */
   session: {
@@ -124,17 +139,6 @@ export const createStore = (backend: Backend): Store => {
         },
       ]),
     );
-  const remove = (partition: string, key: string, etag: string) =>
-    attempt(
-      backend.batch([
-        {
-          type: "delete",
-          partition,
-          key,
-          etag,
-        },
-      ]),
-    );
   const clear = async (partition: string) => {
     const ops: Op[] = [];
     for await (const row of backend.list(partition)) {
@@ -148,26 +152,182 @@ export const createStore = (backend: Backend): Store => {
   };
   const scan = async function* <T>(partition: string, after?: string, prefix?: string) {
     for await (const row of backend.list(partition, prefix)) {
-      if (after === undefined || row.key > after) {
+      if (!isInternalKey(row.key) && (after === undefined || row.key > after)) {
         yield row.value as T;
       }
     }
   };
 
+  const aggregates = createAggregates(backend);
+
+  const countStates = async (namespace: string) => {
+    const counts: StateCounts = {};
+    for await (const w of scan<StoredWorkspace>(workspacesOf(namespace))) {
+      counts[w.state] = (counts[w.state] ?? 0) + 1;
+    }
+    return counts;
+  };
+  /** The state counter, created from a scan the first time it is needed. */
+  const statesRow = async (namespace: string): Promise<Versioned<StateCounts>> => {
+    for (;;) {
+      const row = await read<StateCounts>(workspacesOf(namespace), STATES_KEY);
+      if (row) {
+        return row;
+      }
+      await put(workspacesOf(namespace), STATES_KEY, await countStates(namespace));
+    }
+  };
+  const states = async (namespace: string) => (await statesRow(namespace)).value;
+
+  /**
+   * Writes a workspace and its state counter in one batch. `plan` checks the
+   * workspace precondition (returning false when it fails) and says how the
+   * state changes; a conflict on the counter alone is retried.
+   */
+  const writeWorkspace = async (
+    namespace: string,
+    plan: () => Promise<
+      | false
+      | {
+          op: Op;
+          from?: WorkspaceState;
+          to?: WorkspaceState;
+        }
+    >,
+  ) => {
+    for (;;) {
+      const counter = await statesRow(namespace);
+      const step = await plan();
+      if (!step) {
+        return false;
+      }
+      const ops = [
+        step.op,
+      ];
+      if (step.from !== step.to) {
+        const next = {
+          ...counter.value,
+        };
+        if (step.from) {
+          next[step.from] = Math.max(0, (next[step.from] ?? 0) - 1);
+        }
+        if (step.to) {
+          next[step.to] = (next[step.to] ?? 0) + 1;
+        }
+        ops.push({
+          type: "put",
+          partition: workspacesOf(namespace),
+          key: STATES_KEY,
+          value: next as Json,
+          etag: counter.etag,
+        });
+      }
+      if (await attempt(backend.batch(ops))) {
+        return true;
+      }
+    }
+  };
+
+  /**
+   * Writes a message. When it becomes finished, an outbox row is written in
+   * the same batch, then applied to the namespace's totals.
+   */
+  const writeMessage = async (
+    namespace: string,
+    key: string,
+    message: StoredMessage,
+    etag: string | undefined,
+  ) => {
+    const partition = messagesOf(namespace, key);
+    let wasFinished = false;
+    if (etag !== undefined) {
+      const current = await read<StoredMessage>(partition, message.id);
+      if (current?.etag !== etag) {
+        return false;
+      }
+      wasFinished = isFinished(current.value);
+    }
+    const ops: Op[] = [
+      {
+        type: "put",
+        partition,
+        key: message.id,
+        value: message as unknown as Json,
+        etag,
+      },
+    ];
+    const finishing = !wasFinished && isFinished(message);
+    if (finishing) {
+      ops.push({
+        type: "put",
+        partition,
+        key: `${OUTBOX_PREFIX}${message.id}`,
+        value: message as unknown as Json,
+      });
+    }
+    if (!(await attempt(backend.batch(ops)))) {
+      return false;
+    }
+    if (finishing) {
+      await aggregates.drain(namespace, key, partition);
+    }
+    return true;
+  };
+
   return {
     workspaces: {
       get: (namespace, key) => read(workspacesOf(namespace), key),
-      create: (namespace, workspace) => put(workspacesOf(namespace), workspace.key, workspace),
+      create: (namespace, workspace) =>
+        writeWorkspace(namespace, async () => {
+          if (await backend.get(workspacesOf(namespace), workspace.key)) {
+            return false;
+          }
+          return {
+            op: {
+              type: "put",
+              partition: workspacesOf(namespace),
+              key: workspace.key,
+              value: workspace as unknown as Json,
+            },
+            to: workspace.state,
+          };
+        }),
       update: (namespace, workspace, etag) =>
-        put(workspacesOf(namespace), workspace.key, workspace, etag),
-      delete: (namespace, key, etag) => remove(workspacesOf(namespace), key, etag),
-      count: async (namespace) => {
-        let n = 0;
-        for await (const _ of backend.list(workspacesOf(namespace))) {
-          n++;
-        }
-        return n;
-      },
+        writeWorkspace(namespace, async () => {
+          const current = await read<StoredWorkspace>(workspacesOf(namespace), workspace.key);
+          if (current?.etag !== etag) {
+            return false;
+          }
+          return {
+            op: {
+              type: "put",
+              partition: workspacesOf(namespace),
+              key: workspace.key,
+              value: workspace as unknown as Json,
+              etag,
+            },
+            from: current.value.state,
+            to: workspace.state,
+          };
+        }),
+      delete: (namespace, key, etag) =>
+        writeWorkspace(namespace, async () => {
+          const current = await read<StoredWorkspace>(workspacesOf(namespace), key);
+          if (current?.etag !== etag) {
+            return false;
+          }
+          return {
+            op: {
+              type: "delete",
+              partition: workspacesOf(namespace),
+              key,
+              etag,
+            },
+            from: current.value.state,
+          };
+        }),
+      count: async (namespace) =>
+        Object.values(await states(namespace)).reduce((sum, n) => sum + (n ?? 0), 0),
       list: async (namespace, { after, limit, state, prefix, labels = {} }) => {
         const items: StoredWorkspace[] = [];
         for await (const w of scan<StoredWorkspace>(workspacesOf(namespace), after, prefix)) {
@@ -185,13 +345,15 @@ export const createStore = (backend: Backend): Store => {
       },
     },
     messages: {
-      create: (namespace, key, message) => put(messagesOf(namespace, key), message.id, message),
-      update: (namespace, key, message, etag) =>
-        put(messagesOf(namespace, key), message.id, message, etag),
+      create: (namespace, key, message) => writeMessage(namespace, key, message, undefined),
+      update: (namespace, key, message, etag) => writeMessage(namespace, key, message, etag),
       get: (namespace, key, id) => read(messagesOf(namespace, key), id),
       list: async (namespace, key) => {
         const items: Versioned<StoredMessage>[] = [];
         for await (const row of backend.list(messagesOf(namespace, key))) {
+          if (isInternalKey(row.key)) {
+            continue;
+          }
           items.push({
             value: row.value as StoredMessage,
             etag: row.etag,
@@ -199,7 +361,24 @@ export const createStore = (backend: Backend): Store => {
         }
         return items;
       },
-      deleteAll: (namespace, key) => clear(messagesOf(namespace, key)),
+      deleteAll: async (namespace, key) => {
+        await aggregates.drain(namespace, key, messagesOf(namespace, key));
+        await clear(messagesOf(namespace, key));
+      },
+    },
+    aggregates: {
+      ...aggregates,
+      states,
+      backfillWorkspace: async (namespace, key) => {
+        const partition = messagesOf(namespace, key);
+        await aggregates.drain(namespace, key, partition);
+        for await (const row of backend.list(partition)) {
+          const m = row.value as unknown as StoredMessage;
+          if (!isInternalKey(row.key) && isFinished(m)) {
+            await aggregates.apply(namespace, key, m);
+          }
+        }
+      },
     },
     session: {
       append: async (namespace, key, lines) => {

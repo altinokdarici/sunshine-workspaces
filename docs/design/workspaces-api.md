@@ -311,8 +311,12 @@ lifecycle events (never from a telemetry backend):
 #### `GET /namespaces/{ns}/metrics`
 
 Usage of a namespace's workspaces over the last `days` UTC days (today
-included), computed from stored messages on each request. Messages count on the
-day they were created. `400` if `days` isn't 7, 30 or 90; `404` if the
+included), read from running totals the store keeps per namespace (never from
+messages). A message counts once it finishes (`done` or `failed`), on the UTC
+day it was created; queued and running messages don't count. Totals keep the
+history of deleted workspaces; `byWorkspace` lists only existing ones. On
+startup the server backfills totals once for messages stored before they
+existed. `400` if `days` isn't 7, 30 or 90; `404` if the
 namespace isn't declared.
 
 ```ts
@@ -322,7 +326,7 @@ namespace isn't declared.
 // Response: 200
 {
   range: { from: string; to: string; days: number };
-  workspaces: { total; running; hibernated; failed };   // current states, ignoring range
+  workspaces: { total; running; hibernated; failed };   // current states (a kept counter), ignoring range
   totals: {
     workspaces: number;   // with a message in range
     messages; done; failed; metered: number;

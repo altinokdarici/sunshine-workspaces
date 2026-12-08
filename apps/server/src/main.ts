@@ -174,6 +174,11 @@ const core = createCore({
 });
 const tracedCore = telemetry.traceCore(core);
 
+// Counts messages stored before namespace totals existed; a no-op once done.
+await core.metrics.backfill({
+  requestId: "backfill",
+});
+
 const traced = (c: Context, next: Next) =>
   telemetry.traceRequest(
     {

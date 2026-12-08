@@ -9,7 +9,7 @@ import type {
 import type { Ctx } from "./ctx.js";
 import { emptyLatency, mergeLatency } from "./latency.js";
 import { timingsOf, wireMessage } from "./messages.js";
-import { buildNamespaceMetrics } from "./namespace-metrics.js";
+import { namespaceMetrics } from "./namespace-metrics.js";
 import type { NamespaceDef } from "./namespaces.js";
 import { err, ok, type Result } from "./result.js";
 import type { Store, StoredWorkspace } from "./store.js";
@@ -279,24 +279,36 @@ export const createMetrics = ({
     if (!defs.has(namespace)) {
       return err("NotFound", `Namespace '${namespace}' not found`);
     }
-    const all: StoredWorkspace[] = [];
-    for (;;) {
-      const page = await store.workspaces.list(namespace, {
-        after: all.at(-1)?.key,
-        limit: PAGE,
-      });
-      all.push(...page);
-      if (page.length < PAGE) {
-        break;
+    return ok(await namespaceMetrics(store, namespace, days, now()));
+  },
+
+  /**
+   * Counts the existing finished messages of every declared namespace whose
+   * totals were never backfilled. Idempotent: each message counts once.
+   */
+  async backfill(_ctx: Ctx): Promise<Result<void>> {
+    for (const namespace of defs.keys()) {
+      if (await store.aggregates.backfilled(namespace)) {
+        continue;
       }
+      await store.aggregates.states(namespace);
+      let after: string | undefined;
+      for (;;) {
+        const page: StoredWorkspace[] = await store.workspaces.list(namespace, {
+          after,
+          limit: PAGE,
+        });
+        for (const w of page) {
+          await store.aggregates.backfillWorkspace(namespace, w.key);
+        }
+        after = page.at(-1)?.key;
+        if (page.length < PAGE) {
+          break;
+        }
+      }
+      await store.aggregates.markBackfilled(namespace, now().toISOString());
     }
-    const withMessages = await Promise.all(
-      all.map(async (workspace) => ({
-        workspace,
-        messages: (await store.messages.list(namespace, workspace.key)).map((m) => m.value),
-      })),
-    );
-    return ok(buildNamespaceMetrics(withMessages, days, now()));
+    return ok(undefined);
   },
 
   async get(_ctx: Ctx, namespace: string, key: string): Promise<Result<WorkspaceMetrics>> {
