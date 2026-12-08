@@ -20,11 +20,13 @@ export type DockerRuntimeOptions = {
 };
 
 const MANAGED = "workspaces.managed";
+/**
+ * Legacy: boxes used to hibernate with `docker commit` to a
+ * `workspaces-snapshot/<name>:<n>` image labelled `workspaces.snapshot=true`.
+ * Those refs still resume, and destroy still removes the images.
+ */
 const SNAPSHOT = "workspaces.snapshot";
-/** Repository the snapshot images live in, for all generations of one box. */
-const SNAPSHOT_REPO = "workspaces.snapshot.repo";
-const SNAPSHOT_SEQ = "workspaces.snapshot.seq";
-/** On a resumed container: the snapshot image it runs from. */
+/** On a container resumed from a legacy snapshot: the image it runs from. */
 const SNAPSHOT_IMAGE = "workspaces.snapshot.image";
 const SNAPSHOT_PREFIX = "workspaces-snapshot/";
 
@@ -213,6 +215,9 @@ export const createDockerRuntime = ({
   };
 
   return {
+    capabilities: {
+      snapshot: "disk",
+    },
     async create(spec) {
       await ensureImage(spec.image);
       return run(
@@ -240,45 +245,32 @@ export const createDockerRuntime = ({
     },
 
     async hibernate(ref) {
+      if (isSnapshotRef(ref)) {
+        return ref;
+      }
       const info = await inspectContainer(ref);
       if (!info) {
         throw new Error(`no container ${ref}`);
       }
-      const labels = info.Config.Labels ?? {};
-      if (!isManaged(labels)) {
+      if (!isManaged(info.Config.Labels)) {
         throw new Error(`refusing to hibernate unmanaged container ${ref}`);
       }
-      const name = (info.Name ?? info.Id).replace(/^\//, "").toLowerCase();
-      const repo = labels[SNAPSHOT_REPO] ?? `${SNAPSHOT_PREFIX}${name}`;
-      const seq = Number(labels[SNAPSHOT_SEQ] ?? 0) + 1;
-      // Stop first so the agent host and its agent flush and exit cleanly.
-      await json("POST", `/containers/${encodeURIComponent(info.Id)}/stop?t=10`, undefined, true);
-      const { [SNAPSHOT_IMAGE]: previous, ...kept } = labels;
-      await json(
-        "POST",
-        `/commit?container=${encodeURIComponent(info.Id)}&repo=${encodeURIComponent(repo)}&tag=${seq}`,
-        {
-          Labels: {
-            ...kept,
-            [MANAGED]: "true",
-            [SNAPSHOT]: "true",
-            [SNAPSHOT_REPO]: repo,
-            [SNAPSHOT_SEQ]: String(seq),
-          },
-        },
-      );
-      const snapshot = `${repo}:${seq}`;
-      if (!(await inspectImage(snapshot))) {
-        throw new Error(`commit of ${ref} produced no image`);
-      }
-      await removeContainer(info.Id);
-      if (previous && previous !== snapshot) {
-        await removeImage(previous);
-      }
-      return snapshot;
+      // Stopping lets the agent host and its agent flush and exit; the container and its filesystem stay.
+      await json("POST", `/containers/${encodeURIComponent(info.Id)}/stop?t=10`);
+      return info.Id;
     },
 
     async resume(ref) {
+      if (!isSnapshotRef(ref)) {
+        const info = await inspectContainer(ref);
+        if (!info || !isManaged(info.Config.Labels)) {
+          throw new Error(`no container ${ref}`);
+        }
+        // Reruns the image's command, i.e. the agent host. 304 (already running) is fine.
+        await json("POST", `/containers/${encodeURIComponent(info.Id)}/start`);
+        return info.Id;
+      }
+      // Legacy: boxes hibernated by `docker commit` before stop/start resume from their image.
       const info = await inspectImage(ref);
       const labels = info?.Config.Labels ?? {};
       if (!info || !isManaged(labels) || labels[SNAPSHOT] !== "true") {

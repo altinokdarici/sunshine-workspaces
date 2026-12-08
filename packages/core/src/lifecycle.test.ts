@@ -6,7 +6,10 @@ const ctx = {
   requestId: "test",
 };
 
-const setup = async (idleTimeout?: string | null) => {
+const setup = async (
+  idleTimeout?: string | null,
+  snapshot: BoxRuntime["capabilities"]["snapshot"] = "disk",
+) => {
   let t = Date.parse("2026-01-01T00:00:00Z");
   const fake = createFakeRuntime();
   // One-shot gates that hold the next hibernate, or fail the next resume.
@@ -14,6 +17,9 @@ const setup = async (idleTimeout?: string | null) => {
   let failResume = false;
   const runtime: BoxRuntime = {
     ...fake,
+    capabilities: {
+      snapshot,
+    },
     hibernate: async (ref) => {
       const g = gate;
       gate = undefined;
@@ -208,6 +214,19 @@ describe("lifecycle", () => {
     never.advance(24 * 60 * 60_000);
     await never.core.reaper.sweep(ctx);
     expect(await never.state()).toBe("ready");
+  });
+
+  it("never hibernates a box that can't snapshot", async () => {
+    const { core, state, advance } = await setup("PT10M", "none");
+    expect(await core.lifecycle.hibernate(ctx, "n", "w")).toMatchObject({
+      ok: false,
+      error: {
+        kind: "Conflict",
+      },
+    });
+    advance(60 * 60_000);
+    await core.reaper.sweep(ctx);
+    expect(await state()).toBe("ready");
   });
 
   it("resumes hibernated workspaces with queued messages on the next sweep", async () => {

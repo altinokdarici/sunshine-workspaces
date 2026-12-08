@@ -150,14 +150,18 @@ when the current state began.
   messages (covers a service restart between storing the message and waking
   the box); and re-runs the box call for a workspace stuck in `hibernating` or
   `resuming` for over 5 minutes (`stuckAfterMs`).
-- **Docker**: hibernate stops the container, `docker commit`s it to
-  `workspaces-snapshot/<container>:<n>` (labelled `workspaces.managed=true`),
-  and removes the container and the previous snapshot. Resume runs a new
-  container from the image with the same env, labels, network and extra
-  hosts. The Copilot session (`/work/.copilot`) and the host's state
-  (`/work/.ws`) are in the container filesystem, so `--resume` continues the
-  same conversation. Destroy removes the container and every snapshot of the
-  workspace.
+- **Capabilities**: each runtime declares `capabilities.snapshot`
+  (`none`, `disk` or `memory`). With `none`, the reaper never idle-hibernates
+  the workspace and the hibernate API is a `Conflict` (409).
+- **Docker** (`snapshot: "disk"`): hibernate is `docker stop`; the container
+  and its filesystem stay and the ref is unchanged. Resume is `docker start`
+  on the same container, which reruns its command (the agent host). The
+  Copilot session (`/work/.copilot`) and the host's state (`/work/.ws`,
+  including `current.json`) are in the container filesystem, so `--resume`
+  continues the same conversation and an in-flight turn is still marked lost.
+  Destroy removes the container and any `workspaces-snapshot/*` images of the
+  workspace. Refs to such images (from the old `docker commit` hibernate)
+  still resume by running a new container from the image.
 
 The box token is 32 random bytes made at workspace create. Only its sha256 is
 stored on the workspace record. A token only authorizes its own workspace;

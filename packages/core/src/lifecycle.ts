@@ -125,6 +125,9 @@ export const createLifecycle = ({
     return runtimeFor(box);
   };
 
+  const canHibernate = (namespace: string, w: StoredWorkspace) =>
+    runtimeOf(namespace, w).capabilities.snapshot !== "none";
+
   const messagesIn = async (namespace: string, key: string, ...statuses: string[]) =>
     (await store.messages.list(namespace, key)).some((m) => statuses.includes(m.value.status));
 
@@ -350,6 +353,9 @@ export const createLifecycle = ({
       if (state !== "ready") {
         return err("Conflict", `Workspace '${key}' is ${state}`);
       }
+      if (!canHibernate(namespace, current.value)) {
+        return err("Conflict", `Workspace '${key}' runs on a box that can't hibernate`);
+      }
       const started = await startHibernate(namespace, key, "api");
       return started
         ? ok(wire(started.workspace))
@@ -413,6 +419,9 @@ export const createLifecycle = ({
           });
           for (const w of page) {
             if (w.state === "ready" && idleMs > 0 && Date.parse(w.lastActiveAt) + idleMs <= at) {
+              if (!canHibernate(namespace, w)) {
+                continue;
+              }
               const started = await startHibernate(namespace, w.key, "idle", at - idleMs);
               if (started) {
                 await started.done;
