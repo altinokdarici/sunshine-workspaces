@@ -117,6 +117,98 @@ export const MessageStatus = z.enum([
 ]);
 export type MessageStatus = z.infer<typeof MessageStatus>;
 
+/** Upper bounds (ms) of the latency histogram buckets; a final bucket holds the rest. */
+export const LATENCY_BOUNDS_MS = [
+  250,
+  500,
+  1000,
+  2000,
+  3000,
+  5000,
+  8000,
+  13000,
+  21000,
+  34000,
+  55000,
+] as const;
+
+/** A latency histogram over `LATENCY_BOUNDS_MS` plus an overflow bucket (12 buckets). */
+export const Latency = z.object({
+  count: z.number().int(),
+  sumMs: z.number(),
+  minMs: z.number(),
+  maxMs: z.number(),
+  buckets: z.array(z.number().int()),
+  p50Ms: z.number(),
+  p95Ms: z.number(),
+});
+export type Latency = z.infer<typeof Latency>;
+
+/** Token counts. `input` already includes `cacheRead`; `output` includes `reasoning`. */
+export const TokenCounts = z.object({
+  input: z.number(),
+  output: z.number(),
+  cacheRead: z.number(),
+  cacheWrite: z.number(),
+  reasoning: z.number(),
+});
+export type TokenCounts = z.infer<typeof TokenCounts>;
+
+export const ModelUsage = z.object({
+  model: z.string(),
+  calls: z.number().int(),
+  tokens: TokenCounts,
+  nanoAiu: z.number(),
+  latency: Latency,
+});
+export type ModelUsage = z.infer<typeof ModelUsage>;
+
+export const ToolUsage = z.object({
+  tool: z.string(),
+  calls: z.number().int(),
+  failures: z.number().int(),
+  latency: Latency,
+});
+export type ToolUsage = z.infer<typeof ToolUsage>;
+
+/** What the agent used for one message, derived from its session events. */
+export const MessageUsage = z.object({
+  /** AI credits: `nanoAiu / 1e9`. */
+  aic: z.number(),
+  nanoAiu: z.number(),
+  /** Sum of the model multipliers of user-initiated model calls. */
+  premiumRequests: z.number(),
+  tokens: TokenCounts,
+  llm: z.object({
+    calls: z.number().int(),
+    userCalls: z.number().int(),
+    agentCalls: z.number().int(),
+    latency: Latency,
+  }),
+  /** At most 8, by nanoAiu then calls; the rest are merged into `other`. */
+  models: z.array(ModelUsage),
+  /** At most 32, by calls; the rest are merged into `other`. */
+  tools: z.array(ToolUsage),
+  toolCalls: z.number().int(),
+  toolFailures: z.number().int(),
+  subagents: z.number().int(),
+  errors: z.number().int(),
+  aborted: z.boolean(),
+  copilotVersion: z.string().optional(),
+});
+export type MessageUsage = z.infer<typeof MessageUsage>;
+
+/** Service-side phase durations of a message. */
+export const MessageTimings = z.object({
+  /** createdAt → startedAt: waiting in the queue, including a box resume. */
+  queueMs: z.number().optional(),
+  /** startedAt → finishedAt: the agent host working on it. */
+  runMs: z.number().optional(),
+  /** createdAt → finishedAt. */
+  wallMs: z.number().optional(),
+});
+export type MessageTimings = z.infer<typeof MessageTimings>;
+
 export const Message = z.object({
   id: z.string(),
   text: z.string(),
@@ -128,6 +220,10 @@ export const Message = z.object({
   /** Last sign of life from the agent host while running (claim or heartbeat). */
   heartbeatAt: z.string().optional(),
   finishedAt: z.string().optional(),
+  /** Set when the message finishes, if the agent reported any session events. */
+  usage: MessageUsage.optional(),
+  /** Set when the message finishes. */
+  timings: MessageTimings.optional(),
 });
 export type Message = z.infer<typeof Message>;
 
@@ -180,6 +276,126 @@ export const LOST_PREFIX = "lost:";
 
 /** The marker the service writes when a message is claimed; boxes may not send it. */
 export const TURN_EVENT = "workspaces.turn";
+
+export const LifecycleKind = z.enum([
+  "create",
+  "hibernate",
+  "resume",
+]);
+export type LifecycleKind = z.infer<typeof LifecycleKind>;
+
+/** What started a lifecycle operation. */
+export const LifecycleTrigger = z.enum([
+  "api",
+  "idle",
+  "message",
+  "retry",
+]);
+export type LifecycleTrigger = z.infer<typeof LifecycleTrigger>;
+
+/** One box operation on a workspace, recorded when it finishes. */
+export const LifecycleEvent = z.object({
+  id: z.string(),
+  kind: LifecycleKind,
+  trigger: LifecycleTrigger,
+  startedAt: z.string(),
+  finishedAt: z.string(),
+  durationMs: z.number(),
+  ok: z.boolean(),
+  error: z.string().optional(),
+});
+export type LifecycleEvent = z.infer<typeof LifecycleEvent>;
+
+/** Count, true median and maximum of a set of durations. */
+export const StatPair = z.object({
+  count: z.number().int(),
+  p50Ms: z.number().optional(),
+  maxMs: z.number().optional(),
+});
+export type StatPair = z.infer<typeof StatPair>;
+
+/** A stretch of time the box was up (`running`) or snapshotted (`hibernated`). */
+export const TimelineSegment = z.object({
+  state: z.enum([
+    "running",
+    "hibernated",
+  ]),
+  from: z.string(),
+  /** Missing while the segment is still open. */
+  to: z.string().optional(),
+  durationMs: z.number(),
+  /** Messages that started in this segment (running only). */
+  messages: z.number().int(),
+});
+export type TimelineSegment = z.infer<typeof TimelineSegment>;
+
+export const MessageMetrics = Message.pick({
+  id: true,
+  status: true,
+  createdAt: true,
+  startedAt: true,
+  finishedAt: true,
+  error: true,
+  usage: true,
+}).extend({
+  /** The first 120 characters of the prompt. */
+  text: z.string(),
+  timings: MessageTimings,
+});
+export type MessageMetrics = z.infer<typeof MessageMetrics>;
+
+/** Usage and box lifecycle of one workspace, computed from stored records. */
+export const WorkspaceMetrics = z.object({
+  totals: z.object({
+    messages: z.number().int(),
+    done: z.number().int(),
+    failed: z.number().int(),
+    /** Messages queued or running. */
+    active: z.number().int(),
+    /** Messages with usage. */
+    metered: z.number().int(),
+    aborted: z.number().int(),
+    aic: z.number(),
+    nanoAiu: z.number(),
+    premiumRequests: z.number(),
+    tokens: TokenCounts,
+    /** cacheRead / input, or null without input. */
+    cacheHitRate: z.number().nullable(),
+    llmCalls: z.number().int(),
+    userCalls: z.number().int(),
+    agentCalls: z.number().int(),
+    toolCalls: z.number().int(),
+    toolFailures: z.number().int(),
+    subagents: z.number().int(),
+    errors: z.number().int(),
+    /** Sum of `runMs`. */
+    activeMs: z.number(),
+    wallMs: z.number(),
+    queueMs: z.number(),
+  }),
+  /** Oldest first. */
+  byMessage: z.array(MessageMetrics),
+  byModel: z.array(ModelUsage),
+  byTool: z.array(ToolUsage),
+  llmLatency: Latency,
+  lifecycle: z.object({
+    /** The box is up (`running`) or snapshotted (`hibernated`, including while resuming). */
+    state: z.enum([
+      "running",
+      "hibernated",
+    ]),
+    /** Oldest first. */
+    events: z.array(LifecycleEvent),
+    /** Oldest first; the last one is open while the box is running or hibernated. */
+    segments: z.array(TimelineSegment),
+    create: StatPair,
+    resume: StatPair,
+    hibernate: StatPair,
+    runningMs: z.number(),
+    hibernatedMs: z.number(),
+  }),
+});
+export type WorkspaceMetrics = z.infer<typeof WorkspaceMetrics>;
 
 export const Problem = z.object({
   type: z.string(),

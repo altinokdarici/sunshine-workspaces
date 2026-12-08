@@ -1,7 +1,8 @@
 import type { BoxRuntime, BoxSettings } from "@workspaces/box";
-import type { Workspace } from "@workspaces/contract";
+import type { LifecycleKind, LifecycleTrigger, Workspace } from "@workspaces/contract";
 import type { Ctx } from "./ctx.js";
 import { durationMs } from "./duration.js";
+import { newId } from "./ids.js";
 import { DEFAULT_IDLE_TIMEOUT, type NamespaceDef } from "./namespaces.js";
 import { err, ok, type Result } from "./result.js";
 import type { Store, StoredWorkspace } from "./store.js";
@@ -42,6 +43,35 @@ export const touch = async (store: Store, now: () => Date, namespace: string, ke
       return next;
     }
   }
+};
+
+/** Appends a finished box operation to the workspace's lifecycle log. */
+export const recordLifecycle = async (
+  store: Store,
+  now: () => Date,
+  namespace: string,
+  key: string,
+  kind: LifecycleKind,
+  trigger: LifecycleTrigger,
+  startedAt: string | undefined,
+  error?: unknown,
+) => {
+  const end = now();
+  const start = startedAt ?? end.toISOString();
+  await store.lifecycle.append(namespace, key, {
+    id: newId(end),
+    kind,
+    trigger,
+    startedAt: start,
+    finishedAt: end.toISOString(),
+    durationMs: Math.max(0, end.getTime() - Date.parse(start)),
+    ok: error === undefined,
+    ...(error === undefined
+      ? {}
+      : {
+          error: (error as Error).message ?? String(error),
+        }),
+  });
 };
 
 /**
@@ -115,17 +145,34 @@ export const createLifecycle = ({
       },
     });
 
-  const finishHibernate = async (namespace: string, w: StoredWorkspace) => {
+  /** Records a finished box operation that started when `w` entered its state. */
+  const record = (
+    namespace: string,
+    w: StoredWorkspace,
+    kind: LifecycleKind,
+    trigger: LifecycleTrigger,
+    error?: unknown,
+  ) => recordLifecycle(store, now, namespace, w.key, kind, trigger, w.stateSince, error);
+
+  const finishHibernate = async (
+    namespace: string,
+    w: StoredWorkspace,
+    trigger: LifecycleTrigger,
+  ) => {
     let ref: string;
     try {
       ref = await runtimeOf(namespace, w).hibernate(w.boxRef);
     } catch (e) {
-      await transition(
-        namespace,
-        w.key,
-        (c) => c.state === "hibernating",
-        fail("ready", "Hibernate failed", e),
-      );
+      if (
+        await transition(
+          namespace,
+          w.key,
+          (c) => c.state === "hibernating",
+          fail("ready", "Hibernate failed", e),
+        )
+      ) {
+        await record(namespace, w, "hibernate", trigger, e);
+      }
       return;
     }
     const done = await transition(
@@ -144,23 +191,28 @@ export const createLifecycle = ({
         .catch(() => undefined);
       return;
     }
+    await record(namespace, w, "hibernate", trigger);
     // A message that arrived while hibernating wakes it straight back up.
     if (await messagesIn(namespace, w.key, "queued")) {
-      await startResume(namespace, w.key);
+      await startResume(namespace, w.key, "message");
     }
   };
 
-  const finishResume = async (namespace: string, w: StoredWorkspace) => {
+  const finishResume = async (namespace: string, w: StoredWorkspace, trigger: LifecycleTrigger) => {
     let ref: string;
     try {
       ref = await runtimeOf(namespace, w).resume(w.boxRef);
     } catch (e) {
-      await transition(
-        namespace,
-        w.key,
-        (c) => c.state === "resuming",
-        fail("hibernated", "Resume failed", e),
-      );
+      if (
+        await transition(
+          namespace,
+          w.key,
+          (c) => c.state === "resuming",
+          fail("hibernated", "Resume failed", e),
+        )
+      ) {
+        await record(namespace, w, "resume", trigger, e);
+      }
       return;
     }
     const at = now().toISOString();
@@ -180,11 +232,18 @@ export const createLifecycle = ({
       await runtimeOf(namespace, w)
         .destroy(ref)
         .catch(() => undefined);
+      return;
     }
+    await record(namespace, w, "resume", trigger);
   };
 
   /** ready → hibernating if no message is queued or running (and idle since `idleBefore`). */
-  const startHibernate = async (namespace: string, key: string, idleBefore?: number) => {
+  const startHibernate = async (
+    namespace: string,
+    key: string,
+    trigger: LifecycleTrigger,
+    idleBefore?: number,
+  ) => {
     const w = await transition(
       namespace,
       key,
@@ -198,18 +257,18 @@ export const createLifecycle = ({
     return w
       ? {
           workspace: w,
-          done: track(finishHibernate(namespace, w)),
+          done: track(finishHibernate(namespace, w, trigger)),
         }
       : undefined;
   };
 
   /** hibernated → resuming. */
-  const startResume = async (namespace: string, key: string) => {
+  const startResume = async (namespace: string, key: string, trigger: LifecycleTrigger) => {
     const w = await transition(namespace, key, (c) => c.state === "hibernated", enter("resuming"));
     return w
       ? {
           workspace: w,
-          done: track(finishResume(namespace, w)),
+          done: track(finishResume(namespace, w, trigger)),
         }
       : undefined;
   };
@@ -231,8 +290,8 @@ export const createLifecycle = ({
     }
     await track(
       again.state === "hibernating"
-        ? finishHibernate(namespace, again)
-        : finishResume(namespace, again),
+        ? finishHibernate(namespace, again, "retry")
+        : finishResume(namespace, again, "retry"),
     );
     return true;
   };
@@ -255,7 +314,7 @@ export const createLifecycle = ({
       if (state !== "ready") {
         return err("Conflict", `Workspace '${key}' is ${state}`);
       }
-      const started = await startHibernate(namespace, key);
+      const started = await startHibernate(namespace, key, "api");
       return started
         ? ok(wire(started.workspace))
         : err("Conflict", `Workspace '${key}' has a queued or running message`);
@@ -273,7 +332,7 @@ export const createLifecycle = ({
       if (state !== "hibernated") {
         return err("Conflict", `Workspace '${key}' is ${state}`);
       }
-      const started = await startResume(namespace, key);
+      const started = await startResume(namespace, key, "api");
       return started
         ? ok(wire(started.workspace))
         : err("Conflict", `Workspace '${key}' changed state; retry`);
@@ -281,7 +340,7 @@ export const createLifecycle = ({
 
     /** A message was queued: resume the box in the background if it is hibernated. */
     wake(namespace: string, key: string) {
-      void track(startResume(namespace, key)).catch(() => undefined);
+      void track(startResume(namespace, key, "message")).catch(() => undefined);
     },
 
     /** Resolves once every transition started so far has finished. */
@@ -318,13 +377,13 @@ export const createLifecycle = ({
           });
           for (const w of page) {
             if (w.state === "ready" && idleMs > 0 && Date.parse(w.lastActiveAt) + idleMs <= at) {
-              const started = await startHibernate(namespace, w.key, at - idleMs);
+              const started = await startHibernate(namespace, w.key, "idle", at - idleMs);
               if (started) {
                 await started.done;
                 report.hibernated++;
               }
             } else if (w.state === "hibernated" && (await messagesIn(namespace, w.key, "queued"))) {
-              const started = await startResume(namespace, w.key);
+              const started = await startResume(namespace, w.key, "message");
               if (started) {
                 await started.done;
                 report.resumed++;

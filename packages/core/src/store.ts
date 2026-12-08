@@ -1,5 +1,5 @@
 import type { BoxRef, BoxSettings } from "@workspaces/box";
-import type { Message, Workspace, WorkspaceState } from "@workspaces/contract";
+import type { LifecycleEvent, Message, Workspace, WorkspaceState } from "@workspaces/contract";
 import { type Backend, isStoreConflict, type Json, type Op } from "@workspaces/store";
 
 /** Internal record: the wire `Workspace` plus fields never sent to clients. */
@@ -15,6 +15,12 @@ export type StoredWorkspace = Workspace & {
   tokenHash?: string;
   /** When `state` last changed; the reaper retries transitions stuck too long. */
   stateSince?: string;
+};
+
+/** Internal record: the wire `Message` plus fields never sent to clients. */
+export type StoredMessage = Message & {
+  /** Session-log line count when the message was claimed; its turn marker is at or after it. */
+  sessionOffset?: number;
 };
 
 /** A record with the etag it was read at, for conditional writes. */
@@ -47,11 +53,11 @@ export type Store = {
   };
   /** One partition per workspace; ids sort in creation order. */
   messages: {
-    create(namespace: string, key: string, message: Message): Promise<boolean>;
-    update(namespace: string, key: string, message: Message, etag: string): Promise<boolean>;
-    get(namespace: string, key: string, id: string): Promise<Versioned<Message> | undefined>;
+    create(namespace: string, key: string, message: StoredMessage): Promise<boolean>;
+    update(namespace: string, key: string, message: StoredMessage, etag: string): Promise<boolean>;
+    get(namespace: string, key: string, id: string): Promise<Versioned<StoredMessage> | undefined>;
     /** All messages of a workspace, oldest first, with their etags. */
-    list(namespace: string, key: string): Promise<Versioned<Message>[]>;
+    list(namespace: string, key: string): Promise<Versioned<StoredMessage>[]>;
     deleteAll(namespace: string, key: string): Promise<void>;
   };
   /** Append-only redacted session log, one partition per workspace. Offsets count lines. */
@@ -67,6 +73,15 @@ export type Store = {
       nextOffset: number;
       more: boolean;
     }>;
+    /** Number of lines in the log. */
+    count(namespace: string, key: string): Promise<number>;
+    deleteAll(namespace: string, key: string): Promise<void>;
+  };
+  /** Box lifecycle events, one partition per workspace; ids sort in time order. */
+  lifecycle: {
+    append(namespace: string, key: string, event: LifecycleEvent): Promise<void>;
+    /** Oldest first. */
+    list(namespace: string, key: string): Promise<LifecycleEvent[]>;
     deleteAll(namespace: string, key: string): Promise<void>;
   };
 };
@@ -74,6 +89,7 @@ export type Store = {
 const workspacesOf = (namespace: string) => `workspaces/${namespace}`;
 const messagesOf = (namespace: string, key: string) => `messages/${namespace}/${key}`;
 const sessionOf = (namespace: string, key: string) => `session/${namespace}/${key}`;
+const lifecycleOf = (namespace: string, key: string) => `lifecycle/${namespace}/${key}`;
 const chunkKey = (start: number) => `c${start.toString().padStart(12, "0")}`;
 
 type Chunk = {
@@ -174,10 +190,10 @@ export const createStore = (backend: Backend): Store => {
         put(messagesOf(namespace, key), message.id, message, etag),
       get: (namespace, key, id) => read(messagesOf(namespace, key), id),
       list: async (namespace, key) => {
-        const items: Versioned<Message>[] = [];
+        const items: Versioned<StoredMessage>[] = [];
         for await (const row of backend.list(messagesOf(namespace, key))) {
           items.push({
-            value: row.value as Message,
+            value: row.value as StoredMessage,
             etag: row.etag,
           });
         }
@@ -250,7 +266,26 @@ export const createStore = (backend: Backend): Store => {
           more: false,
         };
       },
+      count: async (namespace, key) =>
+        (
+          await read<{
+            count: number;
+          }>(sessionOf(namespace, key), "meta")
+        )?.value.count ?? 0,
       deleteAll: (namespace, key) => clear(sessionOf(namespace, key)),
+    },
+    lifecycle: {
+      append: async (namespace, key, event) => {
+        await put(lifecycleOf(namespace, key), event.id, event);
+      },
+      list: async (namespace, key) => {
+        const items: LifecycleEvent[] = [];
+        for await (const event of scan<LifecycleEvent>(lifecycleOf(namespace, key))) {
+          items.push(event);
+        }
+        return items;
+      },
+      deleteAll: (namespace, key) => clear(lifecycleOf(namespace, key)),
     },
   };
 };
