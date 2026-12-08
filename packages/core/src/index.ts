@@ -14,7 +14,7 @@ export type { Ctx } from "./ctx.js";
 export type { GithubAppDef } from "./github.js";
 export type { NamespaceDef } from "./namespaces.js";
 export type { Observer } from "./observer.js";
-export { startReaperLoop } from "./reaper.js";
+export { startExpiryLoop, startReaperLoop } from "./reaper.js";
 export type { CoreError } from "./result.js";
 export { buildSpans, type EventSpan } from "./spans.js";
 export { createStore } from "./store.js";

@@ -291,6 +291,7 @@ export const LifecycleKind = z.enum([
   "create",
   "hibernate",
   "resume",
+  "delete",
 ]);
 export type LifecycleKind = z.infer<typeof LifecycleKind>;
 
@@ -300,6 +301,7 @@ export const LifecycleTrigger = z.enum([
   "idle",
   "message",
   "retry",
+  "expiry",
 ]);
 export type LifecycleTrigger = z.infer<typeof LifecycleTrigger>;
 

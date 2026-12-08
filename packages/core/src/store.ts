@@ -56,6 +56,15 @@ export type Store = {
     update(namespace: string, workspace: StoredWorkspace, etag: string): Promise<boolean>;
     delete(namespace: string, key: string, etag: string): Promise<boolean>;
     count(namespace: string): Promise<number>;
+    /**
+     * Index rows of workspaces whose `expiresAt` is at or before `at`, oldest
+     * first. Rows may be stale (the record moved on); callers re-read the record.
+     */
+    expired(namespace: string, at: string, limit: number): Promise<ExpiryRow[]>;
+    /** Removes one index row, e.g. a stale one. */
+    dropExpiry(namespace: string, row: ExpiryRow): Promise<void>;
+    /** Indexes workspaces written before the expiry index existed; a no-op once done. */
+    backfillExpiry(namespace: string): Promise<void>;
     /** Workspaces sorted by key, starting after `after`, matching every filter. */
     list(namespace: string, options: WorkspaceListOptions): Promise<StoredWorkspace[]>;
   };
@@ -100,6 +109,21 @@ export type Store = {
     deleteAll(namespace: string, key: string): Promise<void>;
   };
 };
+
+/** An entry of the per-namespace expiry index. */
+type ExpiryRow = {
+  key: string;
+  expiresAt: string;
+};
+
+/**
+ * The expiry index lives in the workspace partition (batches are single
+ * partition) under internal keys that sort by time: ISO timestamps sort
+ * lexicographically.
+ */
+const EXPIRY_PREFIX = "~exp/";
+const EXPIRY_DONE_KEY = "~expiry-backfilled";
+const expiryKey = ({ expiresAt, key }: ExpiryRow) => `${EXPIRY_PREFIX}${expiresAt}/${key}`;
 
 const workspacesOf = (namespace: string) => `workspaces/${namespace}`;
 const messagesOf = (namespace: string, key: string) => `messages/${namespace}/${key}`;
@@ -189,7 +213,7 @@ export const createStore = (backend: Backend): Store => {
     plan: () => Promise<
       | false
       | {
-          op: Op;
+          ops: Op[];
           from?: WorkspaceState;
           to?: WorkspaceState;
         }
@@ -202,7 +226,7 @@ export const createStore = (backend: Backend): Store => {
         return false;
       }
       const ops = [
-        step.op,
+        ...step.ops,
       ];
       if (step.from !== step.to) {
         const next = {
@@ -274,6 +298,42 @@ export const createStore = (backend: Backend): Store => {
     return true;
   };
 
+  /** Ops that move a workspace's index row from `before` to `after` (either may be absent). */
+  const indexOps = async (
+    namespace: string,
+    before: StoredWorkspace | undefined,
+    after: StoredWorkspace | undefined,
+  ): Promise<Op[]> => {
+    if (before?.expiresAt === after?.expiresAt) {
+      return [];
+    }
+    const partition = workspacesOf(namespace);
+    const ops: Op[] = [];
+    if (before) {
+      ops.push({
+        type: "delete",
+        partition,
+        key: expiryKey(before),
+      });
+    }
+    if (after) {
+      const key = expiryKey(after);
+      // The row may already exist (backfill); overwrite it under its etag.
+      const existing = await backend.get(partition, key);
+      ops.push({
+        type: "put",
+        partition,
+        key,
+        value: {
+          key: after.key,
+          expiresAt: after.expiresAt,
+        },
+        etag: existing?.etag,
+      });
+    }
+    return ops;
+  };
+
   return {
     workspaces: {
       get: (namespace, key) => read(workspacesOf(namespace), key),
@@ -283,12 +343,15 @@ export const createStore = (backend: Backend): Store => {
             return false;
           }
           return {
-            op: {
-              type: "put",
-              partition: workspacesOf(namespace),
-              key: workspace.key,
-              value: workspace as unknown as Json,
-            },
+            ops: [
+              {
+                type: "put",
+                partition: workspacesOf(namespace),
+                key: workspace.key,
+                value: workspace as unknown as Json,
+              },
+              ...(await indexOps(namespace, undefined, workspace)),
+            ],
             to: workspace.state,
           };
         }),
@@ -299,13 +362,16 @@ export const createStore = (backend: Backend): Store => {
             return false;
           }
           return {
-            op: {
-              type: "put",
-              partition: workspacesOf(namespace),
-              key: workspace.key,
-              value: workspace as unknown as Json,
-              etag,
-            },
+            ops: [
+              {
+                type: "put",
+                partition: workspacesOf(namespace),
+                key: workspace.key,
+                value: workspace as unknown as Json,
+                etag,
+              },
+              ...(await indexOps(namespace, current.value, workspace)),
+            ],
             from: current.value.state,
             to: workspace.state,
           };
@@ -317,17 +383,65 @@ export const createStore = (backend: Backend): Store => {
             return false;
           }
           return {
-            op: {
-              type: "delete",
-              partition: workspacesOf(namespace),
-              key,
-              etag,
-            },
+            ops: [
+              {
+                type: "delete",
+                partition: workspacesOf(namespace),
+                key,
+                etag,
+              },
+              ...(await indexOps(namespace, current.value, undefined)),
+            ],
             from: current.value.state,
           };
         }),
       count: async (namespace) =>
         Object.values(await states(namespace)).reduce((sum, n) => sum + (n ?? 0), 0),
+      expired: async (namespace, at, limit) => {
+        const rows: ExpiryRow[] = [];
+        for await (const row of backend.list(workspacesOf(namespace), EXPIRY_PREFIX)) {
+          const value = row.value as ExpiryRow;
+          if (rows.length >= limit || value.expiresAt > at) {
+            break;
+          }
+          rows.push(value);
+        }
+        return rows;
+      },
+      dropExpiry: async (namespace, row) => {
+        await backend.batch([
+          {
+            type: "delete",
+            partition: workspacesOf(namespace),
+            key: expiryKey(row),
+          },
+        ]);
+      },
+      backfillExpiry: async (namespace) => {
+        const partition = workspacesOf(namespace);
+        if (await backend.get(partition, EXPIRY_DONE_KEY)) {
+          return;
+        }
+        for await (const w of scan<StoredWorkspace>(partition)) {
+          // Overwrites are harmless; a row left stale by a concurrent write is dropped by the sweep.
+          const existing = await backend.get(partition, expiryKey(w));
+          await attempt(
+            backend.batch([
+              {
+                type: "put",
+                partition,
+                key: expiryKey(w),
+                value: {
+                  key: w.key,
+                  expiresAt: w.expiresAt,
+                },
+                etag: existing?.etag,
+              },
+            ]),
+          );
+        }
+        await put(partition, EXPIRY_DONE_KEY, true);
+      },
       list: async (namespace, { after, limit, state, prefix, labels = {} }) => {
         const items: StoredWorkspace[] = [];
         for await (const w of scan<StoredWorkspace>(workspacesOf(namespace), after, prefix)) {

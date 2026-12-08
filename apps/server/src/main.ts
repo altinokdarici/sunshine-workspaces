@@ -10,7 +10,13 @@ import {
   DEFAULT_SOCKET_PATH,
   DockerBoxSettings,
 } from "@workspaces/box-docker";
-import { createCore, createStore, type NamespaceDef, startReaperLoop } from "@workspaces/core";
+import {
+  createCore,
+  createStore,
+  type NamespaceDef,
+  startExpiryLoop,
+  startReaperLoop,
+} from "@workspaces/core";
 import { type Backend, createMemoryStore } from "@workspaces/store";
 import { createSqliteStore } from "@workspaces/store-sqlite";
 import { startTelemetry } from "@workspaces/telemetry";
@@ -179,6 +185,11 @@ await core.metrics.backfill({
   requestId: "backfill",
 });
 
+// Indexes workspaces stored before the expiry index existed; a no-op once done.
+await core.workspaces.backfillExpiry({
+  requestId: "backfill",
+});
+
 const traced = (c: Context, next: Next) =>
   telemetry.traceRequest(
     {
@@ -196,6 +207,12 @@ const traced = (c: Context, next: Next) =>
 // Sweeps once now (e.g. messages lost while the service was down), then on an interval.
 const reaper = startReaperLoop(core.reaper, {
   intervalMs: Number(process.env.WORKSPACES_REAPER_INTERVAL_MS ?? 30_000),
+  log: (line) => log("info", line),
+});
+
+// Deletes workspaces past their expiresAt, once now and then on an interval.
+const expiry = startExpiryLoop(core.workspaces, {
+  intervalMs: Number(process.env.WORKSPACES_SWEEP_INTERVAL_MS ?? 60_000),
   log: (line) => log("info", line),
 });
 
@@ -260,7 +277,10 @@ if (internalHost) {
 log("info", `boxes reach the internal API at ${internalUrl}`);
 
 const shutdown = async () => {
-  await reaper.stop();
+  await Promise.all([
+    reaper.stop(),
+    expiry.stop(),
+  ]);
   await telemetry.shutdown().catch(() => undefined);
   for (const server of servers) {
     server.close();
