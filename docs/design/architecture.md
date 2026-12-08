@@ -111,8 +111,12 @@ boxes through `BoxRuntime`.
   claim. The web UI renders that log as the transcript.
 - The service allows one running message per workspace and returns it again
   from `next`, so a restarted host resumes it.
-- Copilot auth is temporary: the server passes its `COPILOT_GITHUB_TOKEN`
-  through to every box.
+- Copilot auth: a namespace with `copilot.githubApp` in config gets a
+  short-lived GitHub App installation token per message from the internal
+  API (refreshed every 45 min, revoked when the message ends). The host hands
+  it to Copilot CLI, git and `gh` through files, never env. Other namespaces
+  still get the server's `COPILOT_GITHUB_TOKEN` passed through. See
+  "GitHub App tokens" in `workspaces-internal.md`.
 
 **Planned design.** Runs the real **Copilot CLI** inside the box, so the agent
 behaves exactly like local Copilot CLI (custom agents, skills, MCP config,

@@ -100,6 +100,44 @@ Boxes call `/internal/v1/namespaces/{ns}/workspaces/{key}/…` with
   `failed`. Posting the same result again returns `200` (the host retries
   after a lost reply); any other result for a finished message, e.g. one
   already failed as lost, returns `409`.
+- `GET messages/{id}/github-token` returns `{token, expiresAt}`, a fresh
+  GitHub App installation token for the running message (`Cache-Control:
+  no-store`). `404` if the namespace has no `copilot.githubApp`, `409` if the
+  message is not running, `503` if GitHub fails.
+
+## GitHub App tokens
+
+`core.github` (`packages/core/src/github.ts`) mints tokens for namespaces with
+`copilot.githubApp`. It signs an RS256 app JWT (`iat` = now − 60 s, `exp` = now
++ 9 min, `iss` = app id) with `node:crypto` and reuses it until 2 minutes
+before expiry. With `installation.owner` it looks up the installation
+(`GET /orgs/{owner}/installation`, then `/users/{owner}/installation`), cached
+5 minutes; a missing installation is not cached. It mints with
+`POST /app/installations/{id}/access_tokens`, permissions = configured
+`permissions` plus `organization_copilot_requests: read`. Tokens are tracked
+per message and revoked (`DELETE /installation/token`; `204` or `401` is
+success) best effort when the message finishes, however it finished. `fetch`
+is injected (`createCore({ fetch })`).
+
+The agent host asks for a token before each turn; `404` means the namespace
+has no app and it keeps the inherited `COPILOT_GITHUB_TOKEN`. Otherwise it
+writes a per-message dir (`$COPILOT_HOME/workspaces-credentials/<id>`, 0700)
+with the token (0600), an askpass script (`exec cat -- <token file>`), and a
+`gh` shim, and starts the agent with:
+
+- `GITHUB_ASKPASS` and `CAPI_OAUTH_TOKEN_ASKPASS` = the askpass script. These
+  are **undocumented** Copilot CLI inputs and may change.
+- A git credential helper via `GIT_CONFIG_COUNT`/`GIT_CONFIG_KEY_n`/
+  `GIT_CONFIG_VALUE_n` answering `username=x-access-token` and the file's
+  token (inherited helpers are cleared first).
+- `PATH` with the shim dir first; the shim sets `GH_TOKEN` from the file and
+  execs the real `gh`.
+- `COPILOT_GITHUB_TOKEN`, `GH_TOKEN` and `GITHUB_TOKEN` removed, so no token
+  sits in the agent's env.
+
+While the turn runs the host refreshes the file every 45 min (write + atomic
+rename, only while the dir exists); a failed refresh retries after 30 s,
+doubling up to 5 min. The dir is removed when the turn ends.
 
 ## Re-attach after a restart
 
@@ -204,6 +242,11 @@ once at startup; the server refuses to start on any error.
 - `idleTimeout` (ISO 8601 or shorthand like `10m`; default `PT15M`; `0` or
   `"never"` disables it) is how long a ready workspace may sit with no
   activity before the reaper hibernates it.
+- `copilot.githubApp` (optional): `{appId, privateKey, installation,
+  permissions?}`. `privateKey` is a reference, `{"env": "VAR"}` or
+  `{"file": "path"}`, resolved by `main.ts`; config never holds secrets.
+  `installation` is `{"owner": "org-or-user"}` or `{"id": 123}`. See
+  "GitHub App tokens".
 - Without a config file the server runs one `default` namespace on Docker with
   `workspaces/default:dev` (or the fake box when `WORKSPACES_BOX=fake`).
 - Port, host, store and web root are environment variables; see

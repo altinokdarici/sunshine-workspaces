@@ -11,7 +11,7 @@ HTTP server for the Workspaces Service. A thin Hono layer around `@workspaces/co
 - `WORKSPACES_DB_PATH` (`./data/workspaces.db`): SQLite file; its directory is created if missing.
 - `WORKSPACES_INTERNAL_URL` (`http://host.docker.internal:<internal port>`): the service URL as boxes reach it, passed to each box as `WORKSPACES_URL`.
 - `WORKSPACES_INTERNAL_HOST`, `WORKSPACES_INTERNAL_PORT` (port + 1): when the host is set, the internal (agent host) API gets its own listener there, e.g. the docker0 address. Otherwise it shares the public listener.
-- `COPILOT_GITHUB_TOKEN`, `WORKSPACES_AGENT_CMD`: passed through to every box when set. **Temporary** until per-workspace credentials exist.
+- `COPILOT_GITHUB_TOKEN`, `WORKSPACES_AGENT_CMD`: passed through to every box when set. Namespaces with `copilot.githubApp` use per-message GitHub App tokens instead; their agent host strips `COPILOT_GITHUB_TOKEN`.
 - `WORKSPACES_REAPER_INTERVAL_MS` (30000): how often the reaper sweeps; it also sweeps once at startup and stops cleanly on SIGTERM/SIGINT.
 - `WORKSPACES_LOST_AFTER_MS` (120000): a running message with no heartbeat for this long is failed as lost.
 - `OTEL_EXPORTER_OTLP_ENDPOINT`: OTLP/HTTP endpoint (e.g. `http://localhost:4318`). When set, traces and metrics are exported there (see `docs/design/telemetry.md`); otherwise OpenTelemetry is off. `OTEL_SERVICE_NAME` (`workspaces`).
@@ -43,6 +43,20 @@ Namespaces are declared in a JSON file and are read-only over the API (only `GET
 - `defaultTtl` (default `P14D`): ISO 8601 duration or shorthand `7d`, `12h`, `30m`, `45s`; used when a workspace is created without `ttl`.
 - `idleTimeout` (default `PT15M`): same formats; a ready workspace with no activity this long is hibernated by the reaper. `0` or `"never"` disables it.
 - `labels` (default `{}`).
+- `copilot.githubApp` (optional): boxes get per-message GitHub App installation tokens for Copilot, git and `gh` instead of `COPILOT_GITHUB_TOKEN`:
+
+  ```json
+  "copilot": {
+    "githubApp": {
+      "appId": 123456,
+      "privateKey": { "env": "GITHUB_APP_PRIVATE_KEY" },
+      "installation": { "owner": "my-org" },
+      "permissions": { "contents": "write", "pull_requests": "write" }
+    }
+  }
+  ```
+
+  `privateKey` is `{"env": "VAR"}` (literal `\n` become newlines) or `{"file": "path"}` to a PEM; it is read once at startup and a missing key stops the server. `installation` is `{"owner": "..."}` (org, then user) or `{"id": 123}`. `organization_copilot_requests: read` is always added to `permissions`. The app needs that permission. Boxes fetch tokens from `GET /internal/v1/…/messages/{id}/github-token`.
 
 The file is validated with zod at startup; any error stops the server with a message listing each problem. Without the file, the server runs one `default` namespace on Docker `workspaces/default:dev` (or the fake box with `WORKSPACES_BOX=fake`).
 

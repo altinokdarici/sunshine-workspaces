@@ -178,4 +178,37 @@ describe("parseConfig", () => {
   ])("rejects %s", (_, raw) => {
     expect(() => parseConfig(raw)).toThrow(/Invalid workspaces config/);
   });
+
+  it("resolves a GitHub App private key through readSecret", () => {
+    const [ns] = parseConfig(
+      {
+        namespaces: {
+          a: {
+            box: {
+              type: "fake",
+            },
+            copilot: {
+              githubApp: {
+                appId: 1,
+                privateKey: {
+                  env: "KEY",
+                },
+                installation: {
+                  owner: "acme",
+                },
+              },
+            },
+          },
+        },
+      },
+      (ref) => ("env" in ref ? `pem:${ref.env}` : ""),
+    );
+    expect(ns?.copilot?.githubApp).toEqual({
+      appId: 1,
+      privateKey: "pem:KEY",
+      installation: {
+        owner: "acme",
+      },
+    });
+  });
 });

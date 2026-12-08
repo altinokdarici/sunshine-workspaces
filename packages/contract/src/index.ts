@@ -248,6 +248,13 @@ export const MessageResult = z.union([
 ]);
 export type MessageResult = z.infer<typeof MessageResult>;
 
+/** A short-lived GitHub App installation token for the running message. */
+export const GithubToken = z.object({
+  token: z.string(),
+  expiresAt: z.string(),
+});
+export type GithubToken = z.infer<typeof GithubToken>;
+
 export const NextMessageQuery = z.object({
   wait: z.coerce.number().int().min(0).max(30).default(0),
 });

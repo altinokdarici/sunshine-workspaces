@@ -1,6 +1,7 @@
 import type { BoxSettings } from "@workspaces/box";
 import type { Labels, ListQuery, Namespace, NamespaceList } from "@workspaces/contract";
 import type { Ctx } from "./ctx.js";
+import type { GithubAppDef } from "./github.js";
 import { err, ok, type Result } from "./result.js";
 import type { Store } from "./store.js";
 
@@ -13,6 +14,10 @@ export type NamespaceDef = {
   /** ISO 8601 duration a ready workspace may idle before it hibernates (default PT15M); null never. */
   idleTimeout?: string | null;
   box: BoxSettings;
+  /** How boxes authenticate Copilot; without it they use the server's COPILOT_GITHUB_TOKEN. */
+  copilot?: {
+    githubApp?: GithubAppDef;
+  };
 };
 
 export const DEFAULT_IDLE_TIMEOUT = "PT15M";
