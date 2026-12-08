@@ -131,7 +131,8 @@ with the token (0600), an askpass script (`exec cat -- <token file>`), and a
   `GIT_CONFIG_VALUE_n` answering `username=x-access-token` and the file's
   token (inherited helpers are cleared first).
 - `PATH` with the shim dir first; the shim sets `GH_TOKEN` from the file and
-  execs the real `gh`.
+  execs the real `gh` (absolute path resolved at setup, skipping the shim
+  dir). If no `gh` is on `PATH`, no shim is written and `PATH` is unchanged.
 - `COPILOT_GITHUB_TOKEN`, `GH_TOKEN` and `GITHUB_TOKEN` removed, so no token
   sits in the agent's env.
 
