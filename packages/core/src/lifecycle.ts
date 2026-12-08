@@ -52,27 +52,21 @@ export const touch = async (store: Store, now: () => Date, namespace: string, ke
   }
 };
 
-/** Appends a finished box operation to the workspace's lifecycle log. */
-export const recordLifecycle = async (
-  {
-    store,
-    now,
-    observer,
-  }: {
-    store: Store;
-    now: () => Date;
-    observer?: Observer | undefined;
-  },
-  namespace: string,
-  key: string,
+type RecordDeps = {
+  store: Store;
+  now: () => Date;
+  observer?: Observer | undefined;
+};
+
+const lifecycleEvent = (
+  end: Date,
   kind: LifecycleKind,
   trigger: LifecycleTrigger,
   startedAt: string | undefined,
   error?: unknown,
-) => {
-  const end = now();
+): LifecycleEvent => {
   const start = startedAt ?? end.toISOString();
-  const event: LifecycleEvent = {
+  return {
     id: newId(end),
     kind,
     trigger,
@@ -86,7 +80,14 @@ export const recordLifecycle = async (
           error: (error as Error).message ?? String(error),
         }),
   };
-  await store.lifecycle.append(namespace, key, event);
+};
+
+const announce = (
+  observer: Observer | undefined,
+  namespace: string,
+  key: string,
+  event: LifecycleEvent,
+) =>
   notify(() =>
     observer?.lifecycleRecorded?.({
       namespace,
@@ -94,7 +95,34 @@ export const recordLifecycle = async (
       event,
     }),
   );
+
+/** Appends a finished box operation to the workspace's lifecycle log. */
+export const recordLifecycle = async (
+  { store, now, observer }: RecordDeps,
+  namespace: string,
+  key: string,
+  kind: LifecycleKind,
+  trigger: LifecycleTrigger,
+  startedAt: string | undefined,
+  error?: unknown,
+) => {
+  const event = lifecycleEvent(now(), kind, trigger, startedAt, error);
+  await store.lifecycle.append(namespace, key, event);
+  announce(observer, namespace, key, event);
 };
+
+/**
+ * Reports a box delete to the observer only: deleting a workspace also
+ * deletes its lifecycle log, so there is nothing to append to.
+ */
+export const reportDelete = (
+  { now, observer }: Omit<RecordDeps, "store">,
+  namespace: string,
+  key: string,
+  trigger: LifecycleTrigger,
+  startedAt: string,
+  error?: unknown,
+) => announce(observer, namespace, key, lifecycleEvent(now(), "delete", trigger, startedAt, error));
 
 /**
  * Hibernate and resume: ready → hibernating → hibernated → resuming → ready.

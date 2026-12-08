@@ -59,7 +59,8 @@ Every box operation is appended, when it finishes, to the partition
 `lifecycle/<namespace>/<key>` (ids sort by time):
 
 ```ts
-{ id; kind: "create" | "hibernate" | "resume"; trigger: "api" | "idle" | "message" | "retry";
+{ id; kind: "create" | "hibernate" | "resume" | "delete";
+  trigger: "api" | "idle" | "message" | "retry" | "expiry";
   startedAt; finishedAt; durationMs; ok: boolean; error?: string }
 ```
 
@@ -71,7 +72,11 @@ Every box operation is appended, when it finishes, to the partition
 - `trigger`: `api` (explicit call), `idle` (reaper idle timeout), `message` (a
   message woke it), `retry` (reaper retried a stuck transition; `startedAt` is
   the retry).
-- Delete removes the workspace with its lifecycle log, so it has no record.
+- **delete**: from the delete request (or the expiry sweep) to the box being
+  destroyed, or the failure. Delete removes the workspace with its lifecycle
+  log, so it is only reported to the observer (span, metric and log line),
+  never stored.
+- `expiry`: the TTL sweep deleted an expired workspace.
 
 `GET …/metrics` derives the **timeline** from the successful events: the box
 is running from create (or the workspace's `createdAt` for workspaces older

@@ -21,7 +21,8 @@ How the Workspaces Service is built inside. For the components around it, see
 - **Domain**: Namespaces (declared in config, read-only), Workspaces and
   the per-workspace Inbox (planned).
 - **Runtime** (Orchestrator and Agent channel are planned; the Reaper fails
-  lost messages and hibernates and resumes boxes today):
+  lost messages, hibernates and resumes boxes and deletes expired workspaces
+  today):
   - **Orchestrator**: one loop per workspace with a single owner (a lease):
     wake the box, deliver the message, collect the output, and hibernate when
     idle.
@@ -192,6 +193,28 @@ when the current state began.
 - **Capabilities**: each runtime declares `capabilities.snapshot`
   (`none`, `disk` or `memory`). With `none`, the reaper never idle-hibernates
   the workspace and the hibernate API is a `Conflict` (409).
+- **Expiry**: `expiresAt = lastActiveAt + ttl` (the workspace's `ttl`, else the
+  namespace's `defaultTtl`), so create, a queued or finished message and a
+  resume all push it out. A per-namespace **expiry index** keeps one internal
+  row `~exp/<expiresAt>/<key>` in the workspace partition, written in the same
+  batch as every workspace create, update and delete, so finding expired
+  workspaces reads only the rows already due (ISO times sort as strings), not
+  every workspace. The server backfills the index once at startup for records
+  written before it existed (marker `~expiry-backfilled`).
+  `workspaces.sweepExpired` (its own loop, every 60 s by default,
+  `WORKSPACES_SWEEP_INTERVAL_MS`, and once at startup) re-reads each due
+  workspace and drops index rows that no longer match the record. A workspace
+  with a queued or running message, or mid transition (`creating`,
+  `hibernating`, `resuming`), is skipped and retried next pass: a running turn
+  is never cut off, and finishing it bumps `expiresAt` anyway. Otherwise an
+  etag CAS moves it to `deleting` (a concurrent write wins and the next pass
+  retries), then the normal delete path runs: destroy the box (and its
+  snapshots), delete messages (applying their totals), session and lifecycle
+  logs, then the record (state counter and index row in the same batch). If
+  the box cannot be destroyed, the workspace returns to its previous state with
+  `error` set and the next pass retries; a workspace left in `deleting` (e.g.
+  the process died) is picked up again after 5 minutes. Calls overlapping a
+  pass in flight share it, so ticks never run twice at once in a process.
 - **Docker** (`snapshot: "disk"`): hibernate is `docker stop`; the container
   and its filesystem stay and the ref is unchanged. Resume is `docker start`
   on the same container, which reruns its command (the agent host). The

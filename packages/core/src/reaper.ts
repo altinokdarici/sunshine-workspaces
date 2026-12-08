@@ -2,6 +2,9 @@ import type { Ctx } from "./ctx.js";
 import type { Lifecycle } from "./lifecycle.js";
 import type { createMessages } from "./messages.js";
 import { ok, type Result } from "./result.js";
+import type { createWorkspaces } from "./workspaces.js";
+
+type Workspaces = ReturnType<typeof createWorkspaces>;
 
 export type ReaperDeps = {
   messages: ReturnType<typeof createMessages>;
@@ -49,10 +52,14 @@ export type ReaperLoopOptions = {
 };
 
 /**
- * Runs `reaper.sweep` now and then every `intervalMs` until `stop()`, which
- * resolves once any sweep in flight has finished.
+ * Runs `task` now and then `intervalMs` after each run finishes, so runs never
+ * overlap, until `stop()`, which resolves once a run in flight has finished.
  */
-export const startReaperLoop = (reaper: Reaper, { intervalMs, log }: ReaperLoopOptions) => {
+const startLoop = (
+  name: string,
+  task: () => Promise<void>,
+  { intervalMs, log }: ReaperLoopOptions,
+) => {
   let stopped = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let running: Promise<void> = Promise.resolve();
@@ -60,19 +67,9 @@ export const startReaperLoop = (reaper: Reaper, { intervalMs, log }: ReaperLoopO
   const tick = () => {
     running = (async () => {
       try {
-        const result = await reaper.sweep({
-          requestId: "reaper",
-        });
-        if (result.ok) {
-          const { lost, hibernated, resumed, retried } = result.value;
-          if (lost || hibernated || resumed || retried) {
-            log?.(
-              `reaper: lost ${lost} message(s); hibernated ${hibernated}, resumed ${resumed}, retried ${retried} workspace(s)`,
-            );
-          }
-        }
+        await task();
       } catch (e) {
-        log?.(`reaper: sweep failed: ${(e as Error).message}`);
+        log?.(`${name}: sweep failed: ${(e as Error).message}`);
       }
       if (!stopped) {
         timer = setTimeout(tick, intervalMs);
@@ -89,3 +86,53 @@ export const startReaperLoop = (reaper: Reaper, { intervalMs, log }: ReaperLoopO
     },
   };
 };
+
+/** Runs `reaper.sweep` now and then every `intervalMs` until `stop()`. */
+export const startReaperLoop = (reaper: Reaper, options: ReaperLoopOptions) =>
+  startLoop(
+    "reaper",
+    async () => {
+      const result = await reaper.sweep({
+        requestId: "reaper",
+      });
+      if (result.ok) {
+        const { lost, hibernated, resumed, retried } = result.value;
+        if (lost || hibernated || resumed || retried) {
+          options.log?.(
+            `reaper: lost ${lost} message(s); hibernated ${hibernated}, resumed ${resumed}, retried ${retried} workspace(s)`,
+          );
+        }
+      }
+    },
+    options,
+  );
+
+/**
+ * Deletes expired workspaces now and then every `intervalMs` until `stop()`,
+ * logging each deletion.
+ */
+export const startExpiryLoop = (
+  workspaces: Pick<Workspaces, "sweepExpired">,
+  options: ReaperLoopOptions,
+) =>
+  startLoop(
+    "expiry",
+    async () => {
+      const result = await workspaces.sweepExpired({
+        requestId: "expiry",
+      });
+      if (!result.ok) {
+        return;
+      }
+      for (const { namespace, key, expiresAt } of result.value.deleted) {
+        options.log?.(`expiry: deleted workspace ${namespace}/${key} (expired ${expiresAt})`);
+      }
+      const { skipped, failed } = result.value;
+      if (skipped || failed) {
+        options.log?.(
+          `expiry: ${skipped} expired workspace(s) busy, ${failed} failed to delete; retrying next pass`,
+        );
+      }
+    },
+    options,
+  );

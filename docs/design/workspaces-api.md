@@ -294,8 +294,8 @@ lifecycle events (never from a telemetry backend):
     state: "running" | "hibernated";
     events: {             // oldest first
       id: string;
-      kind: "create" | "hibernate" | "resume";
-      trigger: "api" | "idle" | "message" | "retry";
+      kind: "create" | "hibernate" | "resume" | "delete";  // delete is never stored
+      trigger: "api" | "idle" | "message" | "retry" | "expiry";
       startedAt: string; finishedAt: string; durationMs: number;
       ok: boolean; error?: string;
     }[];
