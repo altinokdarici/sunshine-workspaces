@@ -83,4 +83,33 @@ summarised as `{count, p50Ms (true median), maxMs}`.
 
 ## UI
 
-The UI reads `GET …/metrics` only.
+The UI reads `GET …/metrics` only, never a telemetry backend.
+
+The workspace page has two tabs, **Conversation** and **Metrics**
+(`?tab=metrics`, an ARIA tablist with arrow keys). A stats strip under the
+header shows messages, AIC, active time and box state. Metrics poll every 2 s
+while a message is queued or running, otherwise every 20 s, and pause while the
+browser tab is hidden.
+
+The Metrics tab, top to bottom:
+
+- **Totals** — AI credits (with premium requests), messages by outcome, tokens
+  with cache hit rate, LLM calls (user/agent), tool calls (failures,
+  sub-agents), active time (with total queued).
+- **Per message** — newest first: prompt, status, AIC bar, token stack
+  (cached / uncached input / output), LLM and tool calls, and a queued/running
+  phase bar on a shared scale. An AIC sparkline sits in the header.
+- **Tools** — calls, failures, p50/p95.
+- **Box lifecycle** — summary (`Running now · N runs, X running, Y
+  hibernated`), a timeline with log-scaled widths (running 116–190 px,
+  hibernated gaps 92–136 px, drawn dashed and labelled), markers for created,
+  resumed, hibernated and failed (diamond, inside its segment), an ordered,
+  accessible event list with trigger, duration and error and the hibernated
+  gaps between, and Create / Resume / Hibernate stat pairs (`count · p50 · max`).
+- **Models**, **Token mix** and an **LLM latency** histogram over
+  `LATENCY_BOUNDS_MS`.
+- A footer note on what AIC is.
+
+States: a skeleton (`aria-busy`) while loading, `Could not load metrics: …`
+without data, `Refresh failed: …` above stale data, and an info banner when no
+message has usage yet. A missing value renders `—`, never `0`.

@@ -152,8 +152,9 @@ A read-mostly client of the Workspaces API for operators and users.
   create, edit and delete them.
 - Show a workspace's live and past transcript (messages, reasoning, tool
   calls, sub-agents, errors) from the session log, and send messages.
-- Planned: show telemetry and consumption (tokens, premium requests, turn durations,
-  box time) from the Workspaces API.
+- Show a workspace's usage and box lifecycle (tokens, AI credits, premium
+  requests, message durations, running vs hibernated time) in a Metrics tab,
+  from the Workspaces API. See [telemetry.md](telemetry.md).
 
 It holds no state of its own, talks only to the Workspaces API, and uses the
 same auth as other callers.
