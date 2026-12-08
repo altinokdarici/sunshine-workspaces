@@ -1,32 +1,21 @@
+import { execFileSync } from "node:child_process";
 import { afterAll, describe, expect, it } from "vitest";
-import { createDockerRuntime, demux } from "./index.js";
+import { createDockerRuntime } from "./index.js";
 
-describe("demux", () => {
-  it("splits stdout and stderr frames", () => {
-    const frame = (type: number, s: string) => {
-      const body = Buffer.from(s);
-      const head = Buffer.alloc(8);
-      head[0] = type;
-      head.writeUInt32BE(body.length, 4);
-      return Buffer.concat([
-        head,
-        body,
-      ]);
-    };
-    expect(
-      demux(
-        Buffer.concat([
-          frame(1, "a"),
-          frame(2, "err"),
-          frame(1, "b"),
-        ]),
-      ),
-    ).toEqual({
-      stdout: "ab",
-      stderr: "err",
-    });
-  });
-});
+const sh = (ref: string, script: string) =>
+  execFileSync(
+    "docker",
+    [
+      "exec",
+      ref,
+      "sh",
+      "-c",
+      script,
+    ],
+    {
+      encoding: "utf8",
+    },
+  );
 
 describe.skipIf(process.env.WORKSPACES_DOCKER_TESTS !== "1")("docker runtime (integration)", () => {
   const rt = createDockerRuntime();
@@ -43,21 +32,12 @@ describe.skipIf(process.env.WORKSPACES_DOCKER_TESTS !== "1")("docker runtime (in
     }
   });
 
-  it("creates, execs and destroys", {
+  it("creates and destroys", {
     timeout: 120_000,
   }, async () => {
     const ref = await rt.create(spec);
     created.push(ref);
-    const res = await rt.exec(ref, [
-      "sh",
-      "-c",
-      "echo out; echo err >&2; exit 3",
-    ]);
-    expect(res).toEqual({
-      exitCode: 3,
-      stdout: "out\n",
-      stderr: "err\n",
-    });
+    expect(sh(ref, "echo out")).toBe("out\n");
 
     await rt.destroy(ref);
     await rt.destroy(ref);
@@ -74,32 +54,14 @@ describe.skipIf(process.env.WORKSPACES_DOCKER_TESTS !== "1")("docker runtime (in
       },
     });
     created.push(ref);
-    await rt.exec(ref, [
-      "sh",
-      "-c",
-      "echo kept > /kept",
-    ]);
+    sh(ref, "echo kept > /kept");
     const snap1 = await rt.hibernate(ref);
     expect(snap1).toMatch(/^workspaces-snapshot\/.+:1$/);
-    expect(
-      await rt
-        .exec(ref, [
-          "true",
-        ])
-        .catch(() => "gone"),
-    ).toBe("gone");
+    expect(() => sh(ref, "true")).toThrow();
 
     const box1 = await rt.resume(snap1);
     created.push(box1);
-    expect(
-      await rt.exec(box1, [
-        "sh",
-        "-c",
-        'cat /kept; echo "$HELLO"',
-      ]),
-    ).toMatchObject({
-      stdout: "kept\nworld\n",
-    });
+    expect(sh(box1, 'cat /kept; echo "$HELLO"')).toBe("kept\nworld\n");
 
     const snap2 = await rt.hibernate(box1);
     expect(snap2).toBe(snap1.replace(/:1$/, ":2"));

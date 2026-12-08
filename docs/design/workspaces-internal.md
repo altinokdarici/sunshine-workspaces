@@ -28,7 +28,7 @@ How the Workspaces Service is built inside. For the components around it, see
   - **Reaper**: a periodic sweep. It expires TTLs, hibernates boxes left
     idle, deletes orphaned boxes and retries workspaces stuck in a
     transition.
-  - **Box runtimes**: `create`, `exec`, `hibernate`, `resume` and `destroy`
+  - **Box runtimes**: `create`, `hibernate`, `resume` and `destroy`
     through the `BoxRuntime` interface, one runtime per box type (Docker,
     fake), picked by the box settings stored on each workspace.
   - **Agent channel**: talks to the Agent Host inside the box.

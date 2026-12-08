@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { BoxRef, BoxRuntime, BoxSpec, ExecResult } from "./index.js";
+import type { BoxRef, BoxRuntime, BoxSpec } from "./index.js";
 
 /** Config settings for the in-memory fake box (tests and dev). */
 export const FakeBoxSettings = z.strictObject({
@@ -14,12 +14,14 @@ type FakeBox = {
 };
 
 /**
- * In-memory runtime for tests. Supports a tiny command set:
- * `echo ...`, `write <path> <content>`, `cat <path>`, `exit <code>`.
+ * In-memory runtime for tests. Each box has a file map that tests can read
+ * and write through `files(ref)`; it is snapshotted on hibernate.
  */
 export const createFakeRuntime = (): BoxRuntime & {
   boxes: ReadonlyMap<BoxRef, FakeBox>;
   snapshots: ReadonlyMap<BoxRef, FakeBox>;
+  /** Test-only: the running box's files. Throws for an unknown ref. */
+  files(ref: BoxRef): Map<string, string>;
 } => {
   const boxes = new Map<BoxRef, FakeBox>();
   const snapshots = new Map<BoxRef, FakeBox>();
@@ -31,51 +33,6 @@ export const createFakeRuntime = (): BoxRuntime & {
       throw new Error(`no box: ${ref}`);
     }
     return box;
-  };
-
-  const run = (box: FakeBox, argv: string[]): ExecResult => {
-    const [cmd, ...args] = argv;
-    switch (cmd) {
-      case "echo":
-        return {
-          exitCode: 0,
-          stdout: `${args.join(" ")}\n`,
-          stderr: "",
-        };
-      case "write":
-        box.files.set(args[0] ?? "", args.slice(1).join(" "));
-        return {
-          exitCode: 0,
-          stdout: "",
-          stderr: "",
-        };
-      case "cat": {
-        const content = box.files.get(args[0] ?? "");
-        return content === undefined
-          ? {
-              exitCode: 1,
-              stdout: "",
-              stderr: `cat: ${args[0]}: No such file\n`,
-            }
-          : {
-              exitCode: 0,
-              stdout: content,
-              stderr: "",
-            };
-      }
-      case "exit":
-        return {
-          exitCode: Number(args[0] ?? 0),
-          stdout: "",
-          stderr: "",
-        };
-      default:
-        return {
-          exitCode: 127,
-          stdout: "",
-          stderr: `${cmd}: not found\n`,
-        };
-    }
   };
 
   return {
@@ -91,8 +48,8 @@ export const createFakeRuntime = (): BoxRuntime & {
       });
       return ref;
     },
-    async exec(ref, argv) {
-      return run(get(ref), argv);
+    files(ref) {
+      return get(ref).files;
     },
     async destroy(ref) {
       boxes.delete(ref);
