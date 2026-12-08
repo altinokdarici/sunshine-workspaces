@@ -82,7 +82,7 @@ export const checkServiceUrl = (url: string): string | undefined => {
 };
 
 /** A long-running operation; the SDK's `PollerLike` satisfies it. */
-export type Poller<T> = {
+type Poller<T> = {
   pollUntilDone(options?: { abortSignal?: AbortSignal }): Promise<T>;
 };
 type LroOptions = {
@@ -167,7 +167,7 @@ export type AcaClient = {
   };
 };
 
-export type AcaClientFactory = (settings: AcaBoxSettings, credential: TokenCredential) => AcaClient;
+type AcaClientFactory = (settings: AcaBoxSettings, credential: TokenCredential) => AcaClient;
 
 export type AcaRuntimeOptions = {
   settings: AcaBoxSettings;

@@ -58,12 +58,11 @@ const NamespaceConfig = z.strictObject({
   labels: Labels.default({}),
 });
 
-export const WorkspacesConfig = z.strictObject({
+const WorkspacesConfig = z.strictObject({
   namespaces: z
     .record(NamespaceName, NamespaceConfig)
     .refine((namespaces) => Object.keys(namespaces).length > 0, "Declare at least one namespace"),
 });
-export type WorkspacesConfig = z.infer<typeof WorkspacesConfig>;
 
 /** Validates a parsed config file; throws an Error listing every problem. */
 export const parseConfig = (raw: unknown): NamespaceDef[] => {

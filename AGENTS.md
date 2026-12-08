@@ -62,4 +62,5 @@ keep communicating while work runs.
 
 ## Commands
 
-- `pnpm typecheck`, `pnpm lint`, `pnpm build`.
+- `pnpm typecheck`, `pnpm lint`, `pnpm build`, `pnpm knip`.
+- `pnpm knip` must report nothing (strict: unused files, deps, exports, types). Fix findings instead of ignoring them. A new package or app works with knip automatically if its package.json declares its entry points (`exports`, `main`, `bin` or scripts).

@@ -21,7 +21,7 @@ export const emptyLatency = (): Latency => ({
  * The upper bound of the bucket holding the `q` quantile, clamped to
  * [min, max]; the overflow bucket returns max.
  */
-export const percentile = (l: Latency, q: number) => {
+const percentile = (l: Latency, q: number) => {
   if (!l.count) {
     return 0;
   }

@@ -1,7 +1,7 @@
 /** Below this scroll position the bar always shows. */
-export const TOP_ZONE = 80;
+const TOP_ZONE = 80;
 /** Moves smaller than this change neither the state nor the baseline. */
-export const THRESHOLD = 8;
+const THRESHOLD = 8;
 /** After a toggle, scroll events only reset the baseline (layout settles). */
 export const SETTLE_MS = 320;
 

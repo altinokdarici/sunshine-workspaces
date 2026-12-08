@@ -4,7 +4,7 @@
  * order. Feed chunks incrementally with `push`; state is kept between calls.
  */
 
-export type EntryKind = "user" | "assistant" | "tool_call" | "tool_result" | "error" | "system";
+type EntryKind = "user" | "assistant" | "tool_call" | "tool_result" | "error" | "system";
 
 export type Entry = {
   seq: number;
@@ -35,10 +35,10 @@ export type Turn = {
   seq: number;
 };
 
-export const TURN_EVENT = "workspaces.turn";
-export const TURN_STRIDE = 1_000_000;
+const TURN_EVENT = "workspaces.turn";
+const TURN_STRIDE = 1_000_000;
 export const CLOSING_SEQ = 999_999;
-export const MAX_ENTRIES = 5000;
+const MAX_ENTRIES = 5000;
 const MAX_TEXT = 8 * 1024;
 const MAX_ARGS = 2 * 1024;
 const MAX_REASONING = 4 * 1024;
@@ -320,5 +320,3 @@ export const createNormalizer = () => {
     entryCount: () => turns.reduce((n, t) => n + t.entries.length, 0),
   };
 };
-
-export type Normalizer = ReturnType<typeof createNormalizer>;

@@ -10,22 +10,13 @@ import { createStore, type Store } from "./store.js";
 import { createWorkspaces, wire } from "./workspaces.js";
 
 export type { Ctx } from "./ctx.js";
-export type { Lifecycle, LifecycleReport } from "./lifecycle.js";
-export { LOST_ERROR } from "./messages.js";
-export { boxTimeline, buildWorkspaceMetrics } from "./metrics.js";
 export type { NamespaceDef } from "./namespaces.js";
 export type { Observer } from "./observer.js";
-export {
-  type Reaper,
-  type ReaperLoopOptions,
-  type SweepReport,
-  startReaperLoop,
-} from "./reaper.js";
-export type { CoreError, Result } from "./result.js";
+export { startReaperLoop } from "./reaper.js";
+export type { CoreError } from "./result.js";
 export { buildSpans, type EventSpan } from "./spans.js";
-export type { Store, StoredMessage, StoredWorkspace, Versioned } from "./store.js";
 export { createStore } from "./store.js";
-export { buildUsage, parseEvent, type SessionEvent, toolFailed } from "./usage.js";
+export type { SessionEvent } from "./usage.js";
 
 export type CoreDeps = {
   store?: Store;

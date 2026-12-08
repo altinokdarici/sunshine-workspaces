@@ -30,7 +30,7 @@ export type MessagesDeps = {
   observer?: Observer;
 };
 
-export const LOST_ERROR = `${LOST_PREFIX} the agent stopped responding`;
+const LOST_ERROR = `${LOST_PREFIX} the agent stopped responding`;
 
 /** A new random box token and the hash stored on the workspace record. */
 export const newBoxToken = () => {
@@ -41,7 +41,7 @@ export const newBoxToken = () => {
   };
 };
 
-export const hashToken = (token: string) => createHash("sha256").update(token).digest("hex");
+const hashToken = (token: string) => createHash("sha256").update(token).digest("hex");
 
 /** The wire message, without internal fields. */
 export const wireMessage = ({ sessionOffset: _o, ...message }: StoredMessage): Message => message;

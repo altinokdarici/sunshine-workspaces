@@ -1,7 +1,7 @@
 import { LOST_PREFIX, type Message, type MessageStatus } from "@workspaces/contract";
 import { CLOSING_SEQ, cursorOf, type Entry, type Turn } from "./normalize.js";
 
-export type ToolStatus = "running" | "succeeded" | "failed";
+type ToolStatus = "running" | "succeeded" | "failed";
 
 export type ToolItem = {
   key: string;
@@ -419,7 +419,7 @@ const lastError = (items: ChatItem[]): string | undefined => {
 };
 
 /** The newest thing happening in a turn, for the working footer. */
-export const liveLine = (items: ChatItem[]): Live => {
+const liveLine = (items: ChatItem[]): Live => {
   let best:
     | {
         seq: number;

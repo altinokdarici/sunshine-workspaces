@@ -14,7 +14,7 @@ export type BoxRef = string;
  * keeps the filesystem (processes restart on resume), `"memory"` also keeps
  * running processes.
  */
-export type BoxCapabilities = {
+type BoxCapabilities = {
   snapshot: "none" | "disk" | "memory";
 };
 
