@@ -19,6 +19,7 @@ http-body-util = "0.1"
 hyper = { version = "1", features = ["client", "http1"] }
 hyper-util = { version = "0.1", features = ["tokio", "client-legacy", "http1"] }
 jsonwebtoken = "9"
+mimalloc = { version = "0.1", default-features = false }
 mime_guess = "2"
 opentelemetry = "0.27"
 opentelemetry_sdk = { version = "0.27", features = ["rt-tokio"] }
@@ -47,6 +48,16 @@ ws-telemetry = { path = "crates/telemetry" }
 
 [profile.release]
 lto = "thin"
+strip = true
+
+# Size-optimized profile for the agent host (shipped in every box image).
+# The server keeps `release` (unwinding panics, faster code).
+[profile.release-small]
+inherits = "release"
+opt-level = "z"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
 strip = true
 
 # RSA key generation in tests is unusably slow unoptimized.

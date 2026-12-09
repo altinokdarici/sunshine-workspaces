@@ -3,6 +3,10 @@ use std::path::PathBuf;
 use tokio::signal::unix::{signal, SignalKind};
 use ws_agent_host::host::{AgentHost, HostOptions, Stop};
 
+#[cfg(target_env = "musl")]
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 fn required(name: &str) -> String {
     match std::env::var(name) {
         Ok(v) if !v.is_empty() => v,

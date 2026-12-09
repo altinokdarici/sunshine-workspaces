@@ -35,4 +35,23 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
-      - run: cargo build --release --target x86_64-unknown-linux-musl -p ws-agent-host
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      # The server embeds the built web UI.
+      - run: pnpm install --frozen-lockfile && pnpm -r build
+      - run: cargo build --release --target x86_64-unknown-linux-musl -p ws-server
+      - run: cargo build --profile release-small --target x86_64-unknown-linux-musl -p ws-agent-host
+      - name: Check static binaries and report sizes
+        run: |
+          echo "| Binary | Size (bytes) | file |" >> "$GITHUB_STEP_SUMMARY"
+          echo "|---|---|---|" >> "$GITHUB_STEP_SUMMARY"
+          for f in target/x86_64-unknown-linux-musl/release/workspaces-server target/x86_64-unknown-linux-musl/release-small/agent-host; do
+            info=$(file -b "$f")
+            echo "$f: $info"
+            echo "$info" | grep -q "static" || { echo "::error::$f is not static"; exit 1; }
+            ldd "$f" 2>&1 | grep -Eq "not a dynamic executable|statically linked" || { echo "::error::$f has dynamic deps"; exit 1; }
+            echo "| $(basename "$f") | $(stat -c %s "$f") | ${info%%,*}, static |" >> "$GITHUB_STEP_SUMMARY"
+          done

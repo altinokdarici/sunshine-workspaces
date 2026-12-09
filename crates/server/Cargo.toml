@@ -25,6 +25,10 @@ ws-store.workspace = true
 ws-store-sqlite.workspace = true
 ws-telemetry.workspace = true
 
+# musl's allocator is slow under multithreaded load; glibc's is fine, so native builds skip the C build.
+[target.'cfg(target_env = "musl")'.dependencies]
+mimalloc.workspace = true
+
 [dev-dependencies]
 tower.workspace = true
 http-body-util.workspace = true
