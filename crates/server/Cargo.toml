@@ -1,0 +1,5 @@
+[package]
+name = "ws-server"
+edition.workspace = true
+version.workspace = true
+publish.workspace = true

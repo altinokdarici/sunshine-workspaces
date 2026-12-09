@@ -1,0 +1,5 @@
+[package]
+name = "ws-box-aca"
+edition.workspace = true
+version.workspace = true
+publish.workspace = true
