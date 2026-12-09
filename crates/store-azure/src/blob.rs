@@ -323,11 +323,20 @@ impl TranscriptStore for AzureTranscripts {
                 buf.len()
             )));
         }
-        // Set once an attempt may have been stored without us seeing the response.
-        let mut maybe: Option<(usize, u64, String)> = None;
+        // Attempts that may have been stored without us seeing the response;
+        // one can still land late, so each is checked until the blob moves past it.
+        let mut maybe: Vec<(usize, u64, String)> = vec![];
         for _ in 0..MAX_TRIES {
-            if let Some((seg, pos, created)) = maybe.take() {
-                if self
+            let mut unsettled = vec![];
+            for (seg, pos, created) in std::mem::take(&mut maybe) {
+                let moved_past = log
+                    .segments
+                    .get(seg)
+                    .is_some_and(|s| s.created == created && s.end > pos)
+                    || log.segments.len() > seg + 1;
+                if !moved_past {
+                    unsettled.push((seg, pos, created));
+                } else if self
                     .stored_at(&self.blob_url(namespace, key, seg), pos, &buf, &created)
                     .await?
                 {
@@ -335,6 +344,7 @@ impl TranscriptStore for AzureTranscripts {
                     return Ok(log.total());
                 }
             }
+            maybe = unsettled;
             let needs_segment = match log.segments.last() {
                 None => Some(0),
                 Some(s) if s.blocks >= ROLL_BLOCKS => Some(log.segments.len()),
@@ -364,7 +374,7 @@ impl TranscriptStore for AzureTranscripts {
             let res = match res {
                 Ok(r) => r,
                 Err(f) if f.maybe_applied => {
-                    maybe = Some((i, pos, created));
+                    maybe.push((i, pos, created));
                     self.sync(namespace, key, &mut log).await?;
                     continue;
                 }
@@ -393,7 +403,7 @@ impl TranscriptStore for AzureTranscripts {
                     self.sync(namespace, key, &mut log).await?;
                 }
                 500..=599 => {
-                    maybe = Some((i, pos, created));
+                    maybe.push((i, pos, created));
                     self.sync(namespace, key, &mut log).await?;
                 }
                 _ => return Err(other(format!("append transcript: {}", describe(res).await))),
