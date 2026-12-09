@@ -666,7 +666,9 @@ fn finish(router: Router<AppState>, state: AppState, internal: bool) -> Router {
 async fn default_content_type(mut res: Response) -> Response {
     res.headers_mut()
         .entry(axum::http::header::CONTENT_TYPE)
-        .or_insert(axum::http::HeaderValue::from_static("text/plain; charset=UTF-8"));
+        .or_insert(axum::http::HeaderValue::from_static(
+            "text/plain; charset=UTF-8",
+        ));
     res
 }
 
