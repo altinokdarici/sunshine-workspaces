@@ -253,8 +253,14 @@ when the current state began.
   file written through the files API, not in the sandbox's readable
   `environment`. Boxes pull from the service, so `WORKSPACES_INTERNAL_URL`
   must be a public https URL. Sandboxes stay up between messages and
-  hibernate after the namespace `idleTimeout`. Setup (sandbox group, disk
-  image import, role assignment) is in the package README.
+  hibernate after the namespace `idleTimeout`. Each namespace maps to
+  exactly one sandbox group, created outside the service. A user-assigned
+  managed identity may be attached to the group; every box in the group can
+  use it, which is why groups aren't shared between namespaces. If the
+  namespace sets `managedIdentityClientId`, it goes into the box env file as
+  `AZURE_CLIENT_ID` so `az login --identity` (the default image has `az`)
+  and Azure SDKs pick it. Setup (sandbox group, optional identity, disk
+  image import, role assignments) is in the package README.
 
 The box token is 32 random bytes made at workspace create. Only its sha256 is
 stored on the workspace record. A token only authorizes its own workspace;

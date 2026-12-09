@@ -265,6 +265,44 @@ async fn creates_from_ready_disk_image() {
     );
 }
 
+#[test]
+fn validates_managed_identity_client_id() {
+    let mut v = serde_json::to_value(settings()).unwrap();
+    assert!(v.get("managedIdentityClientId").is_none());
+    v["managedIdentityClientId"] = "".into();
+    assert!(AcaBoxSettings::parse(&v).is_err());
+    v["managedIdentityClientId"] = "mi-id".into();
+    let s = AcaBoxSettings::parse(&v).unwrap();
+    assert_eq!(s.managed_identity_client_id.as_deref(), Some("mi-id"));
+}
+
+#[tokio::test]
+async fn passes_azure_client_id_only_when_configured() {
+    let (fake, rt) = setup();
+    rt.create(spec("a")).await.unwrap();
+    let mut settings = settings();
+    settings.managed_identity_client_id = Some("mi-id".into());
+    let fake2 = Arc::new(Fake::default());
+    let rt2 = create_aca_runtime(AcaRuntimeOptions::new(settings, fake2.clone()));
+    rt2.create(spec("a")).await.unwrap();
+    let env_of =
+        |f: &Fake| f.0.lock().unwrap().sandboxes.values().next().unwrap().files[ENV_FILE].clone();
+    assert!(!env_of(&fake).contains("AZURE_CLIENT_ID"));
+    let env = env_of(&fake2);
+    assert!(env.starts_with("AZURE_CLIENT_ID='mi-id'\n"), "{env}");
+    assert!(!fake2
+        .0
+        .lock()
+        .unwrap()
+        .sandboxes
+        .values()
+        .next()
+        .unwrap()
+        .body
+        .to_string()
+        .contains("mi-id"));
+}
+
 #[tokio::test]
 async fn refuses_non_https_service_url() {
     let (fake, rt) = setup();
