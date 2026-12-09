@@ -37,6 +37,8 @@ fn workspace(key: &str, state: WorkspaceState) -> StoredWorkspace {
         box_ref: key.into(),
         box_settings: None,
         token_hash: None,
+        rotate_hashes: vec![],
+        hibernate_hold: None,
         state_since: None,
         error: None,
     }

@@ -116,6 +116,19 @@ pub fn write_credentials(dir: &Path, token: &str, path: &str) -> std::io::Result
     Ok(env)
 }
 
+/// Removes `root` and everything under it (every message's token, askpass and
+/// `gh` shim). Missing is fine; anything left behind is an error.
+pub fn wipe_credentials(root: &Path) -> std::io::Result<()> {
+    match fs::remove_dir_all(root) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+        _ if fs::symlink_metadata(root).is_ok() => Err(std::io::Error::other(format!(
+            "{} still exists",
+            root.display()
+        ))),
+        _ => Ok(()),
+    }
+}
+
 /// Atomically replaces the token, unless the dir is already gone (message ended).
 pub fn refresh_token(dir: &Path, token: &str) -> bool {
     if !dir.exists() {

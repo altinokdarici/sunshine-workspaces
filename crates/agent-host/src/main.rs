@@ -17,8 +17,25 @@ fn required(name: &str) -> String {
     }
 }
 
+/// Where the box's env (with its token) was written before start; see `box-aca`.
+const ENV_FILE: &str = "/etc/workspaces/box.env";
+
 #[tokio::main]
 async fn main() {
+    // The env is loaded, so the file only leaks the token (e.g. into a snapshot).
+    let env_file = std::env::var("WORKSPACES_ENV_FILE").unwrap_or_else(|_| ENV_FILE.into());
+    match std::fs::remove_file(&env_file) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+            eprintln!("agent-host: could not remove {env_file} ({e})");
+        }
+        _ => {}
+    }
+    // Keep agent turns from reading the token out of this process's /proc files.
+    // SAFETY: plain syscall on the current process.
+    unsafe { libc::prctl(libc::PR_SET_DUMPABLE, 0) };
+    let token = required("WORKSPACES_TOKEN");
+    // SAFETY: runtime workers are idle at this point and nothing else reads the env.
+    unsafe { std::env::remove_var("WORKSPACES_TOKEN") };
     let workspace = required("WORKSPACES_WORKSPACE");
     let home = std::env::var("HOME").unwrap_or_else(|_| "/root".into());
     let copilot_home = std::env::var("COPILOT_HOME")
@@ -26,7 +43,7 @@ async fn main() {
     let work_dir = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     let mut opts = HostOptions::new(
         required("WORKSPACES_URL"),
-        required("WORKSPACES_TOKEN"),
+        token,
         workspace.clone(),
         copilot_home,
         work_dir,

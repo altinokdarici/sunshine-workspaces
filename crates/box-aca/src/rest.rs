@@ -19,11 +19,62 @@ pub fn endpoint_for_region(region: &str) -> String {
     format!("https://management.{region}.azuredevcompute.io")
 }
 
+/// Bounded retries with exponential backoff and jitter for throttling (429),
+/// 5xx and connection failures. A `Retry-After` header wins over the backoff.
+#[derive(Debug, Clone, Copy)]
+pub struct RetryPolicy {
+    /// Total tries, including the first.
+    pub attempts: u32,
+    pub base: Duration,
+    pub max: Duration,
+}
+
+impl Default for RetryPolicy {
+    fn default() -> Self {
+        RetryPolicy {
+            attempts: 5,
+            base: Duration::from_millis(500),
+            max: Duration::from_secs(30),
+        }
+    }
+}
+
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+/// Per HTTP request; long-running operations are polled, so none waits long.
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
+
 pub struct RestClient {
     http: reqwest::Client,
     base: String,
     credential: Arc<dyn TokenCredential>,
     poll_interval: Duration,
+    retry: RetryPolicy,
+}
+
+/// How a failed try may be retried.
+enum Failure {
+    /// Never reached the service (connect error), so any request can be resent.
+    Unsent,
+    /// Throttled: the service rejected it without acting on it.
+    Throttled(Option<Duration>),
+    /// 5xx or a timeout: it may have been applied, so only idempotent requests are resent.
+    Maybe(Option<Duration>),
+    Final,
+}
+
+fn retry_after(h: &reqwest::header::HeaderMap) -> Option<Duration> {
+    let v = h.get(reqwest::header::RETRY_AFTER)?.to_str().ok()?;
+    v.trim().parse::<u64>().ok().map(Duration::from_secs)
+}
+
+fn backoff(p: &RetryPolicy, attempt: u32, hint: Option<Duration>) -> Duration {
+    if let Some(h) = hint {
+        return h.min(p.max.max(Duration::from_secs(60)));
+    }
+    let exp = p.base.saturating_mul(1 << attempt.min(16)).min(p.max);
+    // Full jitter on the upper half, so concurrent clients spread out.
+    let half = exp / 2;
+    half + half.mul_f64(rand::random::<f64>())
 }
 
 fn labels(v: &Value) -> Map<String, Value> {
@@ -66,20 +117,39 @@ impl RestClient {
         credential: Arc<dyn TokenCredential>,
         poll_interval: Duration,
     ) -> Self {
+        let base = format!(
+            "{}/subscriptions/{}/resourceGroups/{}/sandboxGroups/{}",
+            endpoint_for_region(&settings.region),
+            settings.subscription,
+            settings.resource_group,
+            settings.sandbox_group
+        );
+        Self::with_base(base, credential, poll_interval, RetryPolicy::default())
+    }
+
+    /// A client for the sandbox group at `base` (tests point it at a local server).
+    pub fn with_base(
+        base: String,
+        credential: Arc<dyn TokenCredential>,
+        poll_interval: Duration,
+        retry: RetryPolicy,
+    ) -> Self {
+        let http = reqwest::Client::builder()
+            .connect_timeout(CONNECT_TIMEOUT)
+            .timeout(REQUEST_TIMEOUT)
+            .build()
+            .unwrap_or_default();
         RestClient {
-            http: reqwest::Client::new(),
-            base: format!(
-                "{}/subscriptions/{}/resourceGroups/{}/sandboxGroups/{}",
-                endpoint_for_region(&settings.region),
-                settings.subscription,
-                settings.resource_group,
-                settings.sandbox_group
-            ),
+            http,
+            base,
             credential,
             poll_interval,
+            retry,
         }
     }
 
+    /// Sends with bounded retries. Creates (PUT `/sandboxes`, POST snapshot) aren't
+    /// idempotent, so they are only resent when the service can't have acted on them.
     async fn send(
         &self,
         method: Method,
@@ -88,11 +158,40 @@ impl RestClient {
         body: Body,
         ok: &[u16],
     ) -> AcaResult<Value> {
-        let token = self
-            .credential
-            .token(&[DATA_PLANE_SCOPE])
-            .await
-            .map_err(AcaError::msg)?;
+        let idempotent = method != Method::POST
+            && !(method == Method::PUT
+                && url.split('?').next().unwrap_or(url).ends_with("/sandboxes"));
+        let mut attempt = 0;
+        loop {
+            let (res, failure) = self.send_once(method.clone(), url, query, &body, ok).await;
+            let wait = match failure {
+                Failure::Unsent => Some(None),
+                Failure::Throttled(h) => Some(h),
+                Failure::Maybe(h) if idempotent => Some(h),
+                _ => None,
+            };
+            attempt += 1;
+            match (res, wait) {
+                (Err(_), Some(hint)) if attempt < self.retry.attempts => {
+                    tokio::time::sleep(backoff(&self.retry, attempt - 1, hint)).await;
+                }
+                (res, _) => return res,
+            }
+        }
+    }
+
+    async fn send_once(
+        &self,
+        method: Method,
+        url: &str,
+        query: &[(&str, String)],
+        body: &Body,
+        ok: &[u16],
+    ) -> (AcaResult<Value>, Failure) {
+        let token = match self.credential.token(&[DATA_PLANE_SCOPE]).await {
+            Ok(t) => t,
+            Err(e) => return (Err(AcaError::msg(e)), Failure::Final),
+        };
         let mut req = self
             .http
             .request(method.clone(), url)
@@ -104,15 +203,33 @@ impl RestClient {
         req = req.query(query);
         req = match body {
             Body::None => req,
-            Body::Json(v) => req.json(&v),
+            Body::Json(v) => req.json(v),
             Body::Bytes(b) => req
                 .header("content-type", "application/octet-stream")
-                .body(b),
+                .body(b.clone()),
         };
-        let res = req.send().await.map_err(|e| AcaError::msg(e.to_string()))?;
+        let res = match req.send().await {
+            Ok(r) => r,
+            Err(e) => {
+                let f = if e.is_connect() {
+                    Failure::Unsent
+                } else if e.is_timeout() {
+                    Failure::Maybe(None)
+                } else {
+                    Failure::Final
+                };
+                return (Err(AcaError::msg(format!("{method} {url}: {e}"))), f);
+            }
+        };
         let status = res.status().as_u16();
+        let hint = retry_after(res.headers());
         let text = res.text().await.unwrap_or_default();
         if !ok.contains(&status) {
+            let failure = match status {
+                429 => Failure::Throttled(hint),
+                500 | 502 | 503 | 504 => Failure::Maybe(hint),
+                _ => Failure::Final,
+            };
             let detail = serde_json::from_str::<Value>(&text)
                 .ok()
                 .and_then(|v| {
@@ -121,12 +238,18 @@ impl RestClient {
                         .map(str::to_string)
                 })
                 .unwrap_or(text);
-            return Err(AcaError {
-                status: Some(status),
-                message: format!("{method} {url}: {status} {detail}"),
-            });
+            return (
+                Err(AcaError {
+                    status: Some(status),
+                    message: format!("{method} {url}: {status} {detail}"),
+                }),
+                failure,
+            );
         }
-        Ok(serde_json::from_str(&text).unwrap_or(Value::Null))
+        (
+            Ok(serde_json::from_str(&text).unwrap_or(Value::Null)),
+            Failure::Final,
+        )
     }
 
     fn url(&self, path: &str) -> String {
@@ -336,5 +459,75 @@ impl AcaClient for RestClient {
         )
         .await?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::Instant;
+
+    use axum::http::{Method as M, StatusCode};
+    use axum::response::IntoResponse;
+
+    use super::*;
+
+    struct Static;
+
+    #[async_trait]
+    impl TokenCredential for Static {
+        async fn token(&self, _: &[&str]) -> Result<String, String> {
+            Ok("t".into())
+        }
+    }
+
+    /// Serves `statuses` in order (then 200 `[]`), counting requests.
+    async fn serve(statuses: Vec<(u16, Option<&'static str>)>) -> (RestClient, Arc<AtomicUsize>) {
+        let hits = Arc::new(AtomicUsize::new(0));
+        let h = hits.clone();
+        let app = axum::Router::new().fallback(move |_: M| {
+            let n = h.fetch_add(1, Ordering::SeqCst);
+            let (status, after) = statuses.get(n).copied().unwrap_or((200, None));
+            async move {
+                let mut res = (StatusCode::from_u16(status).unwrap(), "[]").into_response();
+                if let Some(a) = after {
+                    res.headers_mut().insert("retry-after", a.parse().unwrap());
+                }
+                res
+            }
+        });
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let retry = RetryPolicy {
+            attempts: 3,
+            base: Duration::from_millis(1),
+            max: Duration::from_millis(5),
+        };
+        let client = RestClient::with_base(base, Arc::new(Static), Duration::from_millis(1), retry);
+        (client, hits)
+    }
+
+    #[tokio::test]
+    async fn retries_a_throttled_request_after_retry_after() {
+        let (client, hits) = serve(vec![(429, Some("1"))]).await;
+        let start = Instant::now();
+        assert!(client.list_snapshots().await.unwrap().is_empty());
+        assert_eq!(hits.load(Ordering::SeqCst), 2);
+        assert!(start.elapsed() >= Duration::from_secs(1));
+    }
+
+    #[tokio::test]
+    async fn gives_up_after_bounded_attempts() {
+        let (client, hits) = serve(vec![(503, None); 5]).await;
+        let e = client.list_snapshots().await.unwrap_err();
+        assert_eq!((e.status, hits.load(Ordering::SeqCst)), (Some(503), 3));
+    }
+
+    #[tokio::test]
+    async fn does_not_resend_a_create_after_a_5xx() {
+        let (client, hits) = serve(vec![(500, None)]).await;
+        assert!(client.create_sandbox(serde_json::json!({})).await.is_err());
+        assert_eq!(hits.load(Ordering::SeqCst), 1);
     }
 }

@@ -93,6 +93,15 @@ pub struct StoredWorkspace {
     /// sha256 (hex) of the box token.
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub token_hash: Option<String>,
+    /// Hashes of earlier box tokens that may still be exchanged for a new one
+    /// (`POST …/token`). Set on resume from a memory snapshot, so a token
+    /// captured in the snapshot only works once; cleared once the new token is used.
+    #[serde(skip_serializing_if = "Vec::is_empty", default)]
+    pub rotate_hashes: Vec<String>,
+    /// Why the agent host asked not to snapshot the box (e.g. it couldn't wipe
+    /// credentials). Hibernate is refused while set.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub hibernate_hold: Option<String>,
     /// When `state` last changed.
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub state_since: Option<String>,

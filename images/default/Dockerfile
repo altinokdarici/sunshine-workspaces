@@ -19,8 +19,18 @@ RUN apt-get update \
 
 RUN npm i -g @github/copilot@1.0.122 && npm cache clean --force
 
+# Egress may go through a TLS-inspecting proxy (ACA sandboxes) whose CA is in
+# the system store, so point tools with their own bundles at it: Node (Copilot
+# CLI) via NODE_USE_SYSTEM_CA/NODE_EXTRA_CA_CERTS, OpenSSL-based tools via
+# SSL_CERT_FILE, Python (requests/certifi, e.g. `az` if added) via
+# REQUESTS_CA_BUNDLE. git, curl and gh already use the system store; the agent
+# host reads it at startup (rustls native roots).
 ENV COPILOT_HOME=/work/.copilot \
-  COPILOT_AUTO_UPDATE=false
+  COPILOT_AUTO_UPDATE=false \
+  SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt \
+  NODE_USE_SYSTEM_CA=1 \
+  NODE_EXTRA_CA_CERTS=/etc/ssl/certs/ca-certificates.crt \
+  REQUESTS_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt
 
 WORKDIR /work
 COPY --chmod=755 agent-host /opt/workspaces/agent-host

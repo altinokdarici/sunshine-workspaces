@@ -27,6 +27,7 @@ struct State {
     sandboxes: BTreeMap<String, FakeSandbox>,
     snapshots: BTreeMap<String, AcaSnapshot>,
     seq: u64,
+    fail_create: bool,
 }
 
 #[derive(Default)]
@@ -40,6 +41,9 @@ fn nf() -> AcaError {
 impl AcaClient for Fake {
     async fn create_sandbox(&self, body: Value) -> AcaResult<AcaSandbox> {
         let mut s = self.0.lock().unwrap();
+        if s.fail_create {
+            return Err(AcaError::msg("create failed"));
+        }
         if let Some(id) = body
             .pointer("/sourcesRef/snapshot/id")
             .and_then(Value::as_str)
@@ -275,11 +279,12 @@ async fn refuses_non_https_service_url() {
 }
 
 #[tokio::test]
-async fn hibernates_resumes_and_spends_snapshot() {
+async fn keeps_the_snapshot_until_the_next_hibernate_publishes_one() {
     let (fake, rt) = setup();
     let r = rt.create(spec("Key_1")).await.unwrap();
     let snap = rt.hibernate(&r).await.unwrap();
     assert!(snap.starts_with("snapshot/"));
+    let first = snap.rsplit('/').next().unwrap().to_string();
     {
         let s = fake.0.lock().unwrap();
         assert_eq!((s.sandboxes.len(), s.snapshots.len()), (0, 1));
@@ -287,12 +292,35 @@ async fn hibernates_resumes_and_spends_snapshot() {
     assert_eq!(rt.hibernate(&snap).await.unwrap(), snap);
     let next = rt.resume(&snap).await.unwrap();
     assert!(next.starts_with("sandbox/"));
+    assert!(next.ends_with(&format!("/gc={first}")));
     assert_eq!(rt.resume(&next).await.unwrap(), next);
+    {
+        let s = fake.0.lock().unwrap();
+        let sb = s.sandboxes.values().next().unwrap();
+        assert!(sb.body["sourcesRef"]["snapshot"].is_object());
+        assert_eq!(sb.files["/proc/sys/vm/overcommit_memory"], "1");
+        // Still there: a failure before the next hibernate must not lose the workspace.
+        assert!(s.snapshots.contains_key(&first));
+    }
+    let again = rt.hibernate(&next).await.unwrap();
+    assert!(!again.contains("gc="));
     let s = fake.0.lock().unwrap();
-    let sb = s.sandboxes.values().next().unwrap();
-    assert!(sb.body["sourcesRef"]["snapshot"].is_object());
-    assert_eq!(sb.files["/proc/sys/vm/overcommit_memory"], "1");
-    assert!(s.snapshots.is_empty());
+    assert_eq!(s.snapshots.len(), 1);
+    assert!(!s.snapshots.contains_key(&first));
+}
+
+#[tokio::test]
+async fn a_failed_resume_keeps_the_snapshot() {
+    let (fake, rt) = setup();
+    let snap = rt
+        .hibernate(&rt.create(spec("Key_1")).await.unwrap())
+        .await
+        .unwrap();
+    fake.0.lock().unwrap().fail_create = true;
+    assert!(rt.resume(&snap).await.is_err());
+    fake.0.lock().unwrap().fail_create = false;
+    assert_eq!(fake.0.lock().unwrap().snapshots.len(), 1);
+    assert!(rt.resume(&snap).await.unwrap().starts_with("sandbox/"));
 }
 
 #[tokio::test]

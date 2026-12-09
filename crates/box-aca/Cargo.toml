@@ -17,4 +17,5 @@ tokio.workspace = true
 ws-box.workspace = true
 
 [dev-dependencies]
+axum.workspace = true
 chrono.workspace = true

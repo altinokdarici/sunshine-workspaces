@@ -15,7 +15,7 @@ use tokio::sync::Mutex;
 use ws_box::{BoxCapabilities, BoxError, BoxRef, BoxRuntime, BoxSpec, Snapshot};
 
 pub use credential::{credential_for, TokenCredential};
-pub use rest::{endpoint_for_region, RestClient, API_VERSION, DATA_PLANE_SCOPE};
+pub use rest::{endpoint_for_region, RestClient, RetryPolicy, API_VERSION, DATA_PLANE_SCOPE};
 
 /// Config settings for an Azure Container Apps sandbox box.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -260,17 +260,37 @@ struct Ref {
     kind: &'static str,
     box_id: String,
     id: String,
+    /// Older snapshots kept until a newer one is published, then deleted.
+    gc: Vec<String>,
 }
 
-fn format_ref(kind: &str, box_id: &str, id: &str) -> BoxRef {
-    format!("{kind}/{box_id}/{id}")
+const GC_PREFIX: &str = "gc=";
+
+fn format_ref(kind: &str, box_id: &str, id: &str, gc: &[String]) -> BoxRef {
+    if gc.is_empty() {
+        format!("{kind}/{box_id}/{id}")
+    } else {
+        format!("{kind}/{box_id}/{id}/{GC_PREFIX}{}", gc.join(","))
+    }
 }
 
 fn parse_ref(r: &str) -> Result<Ref, BoxError> {
     let mut parts = r.split('/');
     let kind = parts.next().unwrap_or_default();
     let box_id = parts.next().unwrap_or_default();
-    let id: Vec<&str> = parts.collect();
+    let mut id: Vec<&str> = parts.collect();
+    let gc = match id.last().and_then(|l| l.strip_prefix(GC_PREFIX)) {
+        Some(list) if id.len() > 1 => {
+            let gc = list
+                .split(',')
+                .filter(|g| !g.is_empty())
+                .map(String::from)
+                .collect();
+            id.pop();
+            gc
+        }
+        _ => vec![],
+    };
     let kind = match kind {
         "sandbox" => "sandbox",
         "snapshot" => "snapshot",
@@ -283,6 +303,7 @@ fn parse_ref(r: &str) -> Result<Ref, BoxError> {
         kind,
         box_id: box_id.into(),
         id: id.join("/"),
+        gc,
     })
 }
 
@@ -505,7 +526,7 @@ impl BoxRuntime for AcaRuntime {
             self.delete_sandbox(&sandbox.id).await?;
             return Err(e.message);
         }
-        Ok(format_ref("sandbox", &box_id, &sandbox.id))
+        Ok(format_ref("sandbox", &box_id, &sandbox.id, &[]))
     }
 
     async fn hibernate(&self, r: &str) -> Result<BoxRef, BoxError> {
@@ -519,7 +540,14 @@ impl BoxRuntime for AcaRuntime {
             .await
             .map_err(s)?;
         self.delete_sandbox(&p.id).await?;
-        Ok(format_ref("snapshot", &p.box_id, &snap.id))
+        // The new snapshot is published, so the ones this sandbox was resumed from are garbage now.
+        let mut left = Vec::new();
+        for old in p.gc {
+            if old != snap.id && self.delete_snapshot(&old).await.is_err() {
+                left.push(old);
+            }
+        }
+        Ok(format_ref("snapshot", &p.box_id, &snap.id, &left))
     }
 
     async fn resume(&self, r: &str) -> Result<BoxRef, BoxError> {
@@ -541,9 +569,10 @@ impl BoxRuntime for AcaRuntime {
         let sandbox = self
             .start(&p.box_id, json!({"snapshot": {"id": p.id}}))
             .await?;
-        // The snapshot is spent once its sandbox runs; the next hibernate makes a new one.
-        self.delete_snapshot(&p.id).await?;
-        Ok(format_ref("sandbox", &p.box_id, &sandbox.id))
+        // Kept until the next hibernate publishes a newer one, so a failure until then can't lose the workspace.
+        let mut gc = p.gc;
+        gc.push(p.id);
+        Ok(format_ref("sandbox", &p.box_id, &sandbox.id, &gc))
     }
 
     async fn destroy(&self, r: &str) -> Result<(), BoxError> {

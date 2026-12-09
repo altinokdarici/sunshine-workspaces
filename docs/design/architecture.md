@@ -103,7 +103,13 @@ boxes through `BoxRuntime`.
   `copilot -p <text> --allow-all --no-ask-user --no-auto-update --silent` in
   `/work` (the first turn uses `--session-id <uuid from the workspace>`, later
   turns `--resume=<id>`), and posts stdout (or the stderr tail on failure) to
-  `…/messages/{id}/result`. It retries network errors with backoff.
+  `…/messages/{id}/result`. It retries network errors with backoff; every
+  request has connect and total timeouts (longer than the long-poll) so a
+  connection that died in a snapshot fails fast.
+- Before a snapshot can be taken the host has wiped the turn's credentials
+  and killed its processes; if it can't, it holds hibernate. After a
+  memory-snapshot resume its box token only works for exchanging it for a new
+  one (`POST …/token`), so a token in a snapshot is useless.
 - During and after each turn the host ships new complete lines of
   `$COPILOT_HOME/session-state/<sessionId>/events.jsonl` to `POST …/events` by
   byte offset (kept in a local file). The service redacts them and appends

@@ -235,16 +235,79 @@ impl Messages {
         token: Option<&str>,
     ) -> CoreResult<()> {
         let w = self.store().get_workspace(ns, key).await?;
-        let expected = w.and_then(|w| w.value.token_hash);
-        let (Some(token), Some(expected)) = (token.filter(|t| !t.is_empty()), expected) else {
+        let token = token.filter(|t| !t.is_empty());
+        let (Some(token), Some(w)) = (token, w) else {
             return err(ErrorKind::Unauthorized, "Invalid box token");
         };
-        let a = hex::decode(hash_token(token)).unwrap_or_default();
-        let b = hex_prefix_decode(&expected);
-        if a.len() == b.len() && bool::from(a.ct_eq(&b)) {
-            Ok(())
-        } else {
-            err(ErrorKind::Unauthorized, "Invalid box token")
+        if !w
+            .value
+            .token_hash
+            .as_deref()
+            .is_some_and(|h| token_matches(token, h))
+        {
+            return err(ErrorKind::Unauthorized, "Invalid box token");
+        }
+        if !w.value.rotate_hashes.is_empty() {
+            // The host has the new token, so the old ones can't be exchanged any more.
+            let mut next = w.value.clone();
+            next.rotate_hashes.clear();
+            self.store().update_workspace(ns, &next, &w.etag).await?;
+        }
+        Ok(())
+    }
+
+    /// Exchanges a box token captured before a memory-snapshot resume for a new
+    /// one. Only tokens listed in `rotate_hashes` qualify.
+    pub async fn rotate_token(
+        &self,
+        _ctx: &Ctx,
+        ns: &str,
+        key: &str,
+        token: Option<&str>,
+    ) -> CoreResult<String> {
+        let token = token.filter(|t| !t.is_empty());
+        loop {
+            let w = self.store().get_workspace(ns, key).await?;
+            let (Some(token), Some(w)) = (token, w) else {
+                return err(ErrorKind::Unauthorized, "Invalid box token");
+            };
+            if !w
+                .value
+                .rotate_hashes
+                .iter()
+                .any(|h| token_matches(token, h))
+            {
+                return err(ErrorKind::Unauthorized, "Invalid box token");
+            }
+            let (fresh, hash) = new_box_token();
+            let mut next = w.value.clone();
+            next.token_hash = Some(hash);
+            if self.store().update_workspace(ns, &next, &w.etag).await? {
+                return Ok(fresh);
+            }
+        }
+    }
+
+    /// Sets (or with `None`, clears) the agent host's hold on hibernate.
+    pub async fn hold_hibernate(
+        &self,
+        _ctx: &Ctx,
+        ns: &str,
+        key: &str,
+        reason: Option<String>,
+    ) -> CoreResult<()> {
+        loop {
+            let Some(w) = self.store().get_workspace(ns, key).await? else {
+                return err(ErrorKind::NotFound, format!("Workspace '{key}' not found"));
+            };
+            if w.value.hibernate_hold == reason {
+                return Ok(());
+            }
+            let mut next = w.value.clone();
+            next.hibernate_hold = reason.clone();
+            if self.store().update_workspace(ns, &next, &w.etag).await? {
+                return Ok(());
+            }
         }
     }
 
@@ -458,6 +521,12 @@ impl Messages {
 }
 
 /// `Buffer.from(hex, "hex")`: decodes leading hex pairs, stopping at the first invalid one.
+fn token_matches(token: &str, expected: &str) -> bool {
+    let a = hex::decode(hash_token(token)).unwrap_or_default();
+    let b = hex_prefix_decode(expected);
+    a.len() == b.len() && bool::from(a.ct_eq(&b))
+}
+
 fn hex_prefix_decode(s: &str) -> Vec<u8> {
     let b = s.as_bytes();
     let mut out = vec![];
