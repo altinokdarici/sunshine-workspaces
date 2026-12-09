@@ -59,12 +59,20 @@ struct PerKey {
 pub async fn namespace_metrics(store: &Store, ns: &str, days: i64, now: i64) -> CoreResult<Value> {
     let today = now.div_euclid(DAY_MS) * DAY_MS;
     let from = today - (days - 1) * DAY_MS;
-    let dates: Vec<String> = (0..days).map(|i| iso(from + i * DAY_MS)[..10].to_string()).collect();
+    let dates: Vec<String> = (0..days)
+        .map(|i| iso(from + i * DAY_MS)[..10].to_string())
+        .collect();
     let agg = store.aggregates.read(ns, &dates).await?;
     let counts = store.states(ns).await?;
 
-    let mut states: IndexMap<&str, f64> =
-        [("total", 0.0), ("running", 0.0), ("hibernated", 0.0), ("failed", 0.0)].into_iter().collect();
+    let mut states: IndexMap<&str, f64> = [
+        ("total", 0.0),
+        ("running", 0.0),
+        ("hibernated", 0.0),
+        ("failed", 0.0),
+    ]
+    .into_iter()
+    .collect();
     for (state, n) in &counts {
         if let Some(g) = state_group(*state) {
             if *n != 0.0 {
@@ -164,7 +172,11 @@ pub async fn namespace_metrics(store: &Store, ns: &str, days: i64, now: i64) -> 
         b.aic
             .partial_cmp(&a.aic)
             .unwrap_or(std::cmp::Ordering::Equal)
-            .then(b.messages.partial_cmp(&a.messages).unwrap_or(std::cmp::Ordering::Equal))
+            .then(
+                b.messages
+                    .partial_cmp(&a.messages)
+                    .unwrap_or(std::cmp::Ordering::Equal),
+            )
             .then_with(|| locale_cmp(&a.key, &b.key))
     });
     by_workspace.truncate(MAX_WORKSPACES);

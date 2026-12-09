@@ -6,7 +6,12 @@ use regex::Regex;
 use serde_json::{json, Map, Value};
 use ws_store::js::{len16, slice16, stringify};
 
-const DROP_TYPES: [&str; 4] = ["hook.start", "hook.end", "session.binary_asset", "system.message"];
+const DROP_TYPES: [&str; 4] = [
+    "hook.start",
+    "hook.end",
+    "session.binary_asset",
+    "system.message",
+];
 const DROP_KEYS: [&str; 5] = [
     "encryptedContent",
     "encrypted_content",

@@ -10,7 +10,10 @@ use crate::ErrorKind;
 async fn setup() -> (Core, ManualClock) {
     let clock = ManualClock::at("2026-01-01T00:00:00Z");
     let core = core_with(&clock, vec![ns("n")], None);
-    core.workspaces.create(&ctx(), "n", "w", Default::default()).await.unwrap();
+    core.workspaces
+        .create(&ctx(), "n", "w", Default::default())
+        .await
+        .unwrap();
     (core, clock)
 }
 
@@ -37,7 +40,11 @@ async fn one_turn_marker_per_claim_before_events() {
         .await
         .unwrap();
     let page = core.messages.session(&ctx(), "n", "w", 0.0).await.unwrap();
-    let got: Vec<Value> = page.lines.iter().map(|l| serde_json::from_str(l).unwrap()).collect();
+    let got: Vec<Value> = page
+        .lines
+        .iter()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
     assert_eq!(
         got,
         vec![
@@ -46,16 +53,36 @@ async fn one_turn_marker_per_claim_before_events() {
         ]
     );
     assert_eq!((page.next_offset, page.more), (2.0, false));
-    assert_eq!(core.messages.session(&ctx(), "n", "w", 1.0).await.unwrap().lines.len(), 1);
+    assert_eq!(
+        core.messages
+            .session(&ctx(), "n", "w", 1.0)
+            .await
+            .unwrap()
+            .lines
+            .len(),
+        1
+    );
 }
 
 #[tokio::test]
 async fn session_deleted_with_workspace() {
     let (core, _) = setup().await;
-    core.messages.append_events(&ctx(), "n", "w", &[r#"{"type":"abort"}"#.into()]).await.unwrap();
+    core.messages
+        .append_events(&ctx(), "n", "w", &[r#"{"type":"abort"}"#.into()])
+        .await
+        .unwrap();
     core.workspaces.delete(&ctx(), "n", "w").await.unwrap();
-    core.workspaces.create(&ctx(), "n", "w", Default::default()).await.unwrap();
-    assert!(core.messages.session(&ctx(), "n", "w", 0.0).await.unwrap().lines.is_empty());
+    core.workspaces
+        .create(&ctx(), "n", "w", Default::default())
+        .await
+        .unwrap();
+    assert!(core
+        .messages
+        .session(&ctx(), "n", "w", 0.0)
+        .await
+        .unwrap()
+        .lines
+        .is_empty());
 }
 
 #[test]
@@ -76,7 +103,10 @@ fn redact_drops_blocked_and_opaque_and_secrets() {
         "workspaces.turn",
     )
     .unwrap();
-    assert!(!out.contains("ghp_abc") && !out.contains("secret") && !out.contains("abc.def.ghi"), "{out}");
+    assert!(
+        !out.contains("ghp_abc") && !out.contains("secret") && !out.contains("abc.def.ghi"),
+        "{out}"
+    );
 }
 
 #[test]
@@ -104,28 +134,68 @@ async fn clocked() -> (Core, ManualClock, String) {
 async fn fails_messages_with_stale_heartbeat() {
     let (core, clock, id) = clocked().await;
     clock.advance(90_000);
-    core.messages.heartbeat(&ctx(), "n", "w", &id).await.unwrap();
+    core.messages
+        .heartbeat(&ctx(), "n", "w", &id)
+        .await
+        .unwrap();
     clock.advance(90_000);
     assert_eq!(core.reaper.sweep_lost_messages(&ctx()).await.unwrap(), 0);
     clock.advance(60_000);
     assert_eq!(core.reaper.sweep_lost_messages(&ctx()).await.unwrap(), 1);
-    let m = core.messages.list(&ctx(), "n", "w").await.unwrap().items.remove(0);
+    let m = core
+        .messages
+        .list(&ctx(), "n", "w")
+        .await
+        .unwrap()
+        .items
+        .remove(0);
     assert_eq!(m.status, MessageStatus::Failed);
-    assert_eq!(m.error.as_deref(), Some("lost: the agent stopped responding"));
-    assert!(core.messages.heartbeat(&ctx(), "n", "w", &id).await.is_err());
+    assert_eq!(
+        m.error.as_deref(),
+        Some("lost: the agent stopped responding")
+    );
+    assert!(core
+        .messages
+        .heartbeat(&ctx(), "n", "w", &id)
+        .await
+        .is_err());
 }
 
 #[tokio::test]
 async fn same_result_twice_ok_but_not_for_lost() {
     let (core, _, id) = clocked().await;
-    let done = core.messages.complete(&ctx(), "n", "w", &id, &answer("a")).await.unwrap();
-    assert_eq!(core.messages.complete(&ctx(), "n", "w", &id, &answer("a")).await.unwrap(), done);
-    assert_eq!(core.messages.complete(&ctx(), "n", "w", &id, &answer("b")).await.unwrap_err().kind, ErrorKind::Conflict);
+    let done = core
+        .messages
+        .complete(&ctx(), "n", "w", &id, &answer("a"))
+        .await
+        .unwrap();
+    assert_eq!(
+        core.messages
+            .complete(&ctx(), "n", "w", &id, &answer("a"))
+            .await
+            .unwrap(),
+        done
+    );
+    assert_eq!(
+        core.messages
+            .complete(&ctx(), "n", "w", &id, &answer("b"))
+            .await
+            .unwrap_err()
+            .kind,
+        ErrorKind::Conflict
+    );
 
     let (lost, clock, id) = clocked().await;
     clock.advance(121_000);
     lost.reaper.sweep_lost_messages(&ctx()).await.unwrap();
-    assert_eq!(lost.messages.complete(&ctx(), "n", "w", &id, &answer("late")).await.unwrap_err().kind, ErrorKind::Conflict);
+    assert_eq!(
+        lost.messages
+            .complete(&ctx(), "n", "w", &id, &answer("late"))
+            .await
+            .unwrap_err()
+            .kind,
+        ErrorKind::Conflict
+    );
 }
 
 #[tokio::test]
@@ -139,23 +209,50 @@ async fn stores_usage_and_timings() {
             "inputTokens": 10, "outputTokens": 2, "copilotUsage": { "totalNanoAiu": 1e9 },
         } },
     });
-    core.messages.append_events(&ctx(), "n", "w", &[rec.to_string()]).await.unwrap();
+    core.messages
+        .append_events(&ctx(), "n", "w", &[rec.to_string()])
+        .await
+        .unwrap();
     clock.advance(5000);
-    core.messages.complete(&ctx(), "n", "w", &id, &answer("a")).await.unwrap();
-    let m = serde_json::to_value(&core.messages.list(&ctx(), "n", "w").await.unwrap().items[0]).unwrap();
+    core.messages
+        .complete(&ctx(), "n", "w", &id, &answer("a"))
+        .await
+        .unwrap();
+    let m = serde_json::to_value(&core.messages.list(&ctx(), "n", "w").await.unwrap().items[0])
+        .unwrap();
     assert_eq!(m["usage"]["aic"], json!(1.0));
     assert_eq!(m["usage"]["premiumRequests"], json!(1.0));
     assert_eq!(m["usage"]["llm"]["calls"], json!(1.0));
-    assert_eq!(m["timings"], json!({ "queueMs": 0.0, "runMs": 5000.0, "wallMs": 5000.0 }));
+    assert_eq!(
+        m["timings"],
+        json!({ "queueMs": 0.0, "runMs": 5000.0, "wallMs": 5000.0 })
+    );
     assert!(m.get("sessionOffset").is_none());
 
-    let next = core.messages.send(&ctx(), "n", "w", "again").await.unwrap().id;
+    let next = core
+        .messages
+        .send(&ctx(), "n", "w", "again")
+        .await
+        .unwrap()
+        .id;
     core.messages.next(&ctx(), "n", "w", 0).await.unwrap();
-    core.messages.complete(&ctx(), "n", "w", &next, &answer("b")).await.unwrap();
-    assert!(core.messages.list(&ctx(), "n", "w").await.unwrap().items[1].usage.is_none());
+    core.messages
+        .complete(&ctx(), "n", "w", &next, &answer("b"))
+        .await
+        .unwrap();
+    assert!(core.messages.list(&ctx(), "n", "w").await.unwrap().items[1]
+        .usage
+        .is_none());
     let t = core.metrics.get(&ctx(), "n", "w").await.unwrap()["totals"].clone();
     assert_eq!(
-        [&t["messages"], &t["done"], &t["metered"], &t["aic"], &t["activeMs"]].map(|v| v.as_f64().unwrap()),
+        [
+            &t["messages"],
+            &t["done"],
+            &t["metered"],
+            &t["aic"],
+            &t["activeMs"]
+        ]
+        .map(|v| v.as_f64().unwrap()),
         [2.0, 2.0, 1.0, 1.0, 5000.0]
     );
 }
@@ -164,25 +261,50 @@ struct Throwing(Mutex<Vec<String>>);
 
 impl Observer for Throwing {
     fn message_finished(&self, info: &MessageFinished<'_>) {
-        self.0.lock().unwrap().push(format!("message {} {}", info.message.status.as_str(), info.events.len()));
+        self.0.lock().unwrap().push(format!(
+            "message {} {}",
+            info.message.status.as_str(),
+            info.events.len()
+        ));
         panic!("observer bug");
     }
     fn lifecycle_recorded(&self, _: &str, _: &str, e: &crate::types::LifecycleEvent) {
-        self.0.lock().unwrap().push(format!("lifecycle {}", e.kind.as_str()));
+        self.0
+            .lock()
+            .unwrap()
+            .push(format!("lifecycle {}", e.kind.as_str()));
     }
 }
 
 #[tokio::test]
 async fn observer_told_and_cannot_break() {
     let obs = Arc::new(Throwing(Mutex::new(vec![])));
-    let core = create_core(CoreDeps { namespaces: vec![ns("n")], observer: Some(obs.clone()), ..Default::default() });
-    core.workspaces.create(&ctx(), "n", "w", Default::default()).await.unwrap();
+    let core = create_core(CoreDeps {
+        namespaces: vec![ns("n")],
+        observer: Some(obs.clone()),
+        ..Default::default()
+    });
+    core.workspaces
+        .create(&ctx(), "n", "w", Default::default())
+        .await
+        .unwrap();
     let id = core.messages.send(&ctx(), "n", "w", "hi").await.unwrap().id;
     core.messages.next(&ctx(), "n", "w", 0).await.unwrap();
     core.messages
-        .append_events(&ctx(), "n", "w", &[json!({ "type": "assistant.turn_start" }).to_string()])
+        .append_events(
+            &ctx(),
+            "n",
+            "w",
+            &[json!({ "type": "assistant.turn_start" }).to_string()],
+        )
         .await
         .unwrap();
-    core.messages.complete(&ctx(), "n", "w", &id, &answer("a")).await.unwrap();
-    assert_eq!(*obs.0.lock().unwrap(), ["lifecycle create", "message done 1"]);
+    core.messages
+        .complete(&ctx(), "n", "w", &id, &answer("a"))
+        .await
+        .unwrap();
+    assert_eq!(
+        *obs.0.lock().unwrap(),
+        ["lifecycle create", "message done 1"]
+    );
 }

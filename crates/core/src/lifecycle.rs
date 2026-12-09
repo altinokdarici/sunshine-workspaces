@@ -16,7 +16,10 @@ use crate::types::{
     LifecycleEvent, LifecycleKind, LifecycleTrigger, MessageStatus, StoredWorkspace, Workspace,
     WorkspaceError, WorkspaceState,
 };
-use crate::{duration_ms, err, new_id, notify, CoreError, CoreResult, Ctx, Defs, ErrorKind, Observer, RuntimeFor};
+use crate::{
+    duration_ms, err, new_id, notify, CoreError, CoreResult, Ctx, Defs, ErrorKind, Observer,
+    RuntimeFor,
+};
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct LifecycleReport {
@@ -104,7 +107,13 @@ pub(crate) fn report_delete(
     started_at: &str,
     error: Option<&str>,
 ) {
-    let e = lifecycle_event(now(), LifecycleKind::Delete, trigger, Some(started_at), error);
+    let e = lifecycle_event(
+        now(),
+        LifecycleKind::Delete,
+        trigger,
+        Some(started_at),
+        error,
+    );
     announce(observer, ns, key, &e);
 }
 
@@ -169,7 +178,11 @@ impl Lifecycle {
         })
     }
 
-    pub(crate) fn runtime_of(&self, ns: &str, w: &StoredWorkspace) -> CoreResult<Arc<dyn BoxRuntime>> {
+    pub(crate) fn runtime_of(
+        &self,
+        ns: &str,
+        w: &StoredWorkspace,
+    ) -> CoreResult<Arc<dyn BoxRuntime>> {
         let settings = w
             .box_settings
             .clone()
@@ -182,7 +195,12 @@ impl Lifecycle {
         Ok(self.runtime_of(ns, w)?.capabilities().snapshot != ws_box::Snapshot::None)
     }
 
-    async fn messages_in(&self, ns: &str, key: &str, statuses: &[MessageStatus]) -> CoreResult<bool> {
+    async fn messages_in(
+        &self,
+        ns: &str,
+        key: &str,
+        statuses: &[MessageStatus],
+    ) -> CoreResult<bool> {
         Ok(self
             .0
             .d
@@ -227,7 +245,13 @@ impl Lifecycle {
         w
     }
 
-    fn fail(&self, state: WorkspaceState, title: &str, e: &str, mut w: StoredWorkspace) -> StoredWorkspace {
+    fn fail(
+        &self,
+        state: WorkspaceState,
+        title: &str,
+        e: &str,
+        mut w: StoredWorkspace,
+    ) -> StoredWorkspace {
         w.state = state;
         w.state_since = Some(self.now_iso());
         w.error = Some(WorkspaceError {
@@ -260,47 +284,73 @@ impl Lifecycle {
         .await
     }
 
-    fn in_state(s: WorkspaceState) -> impl Fn(StoredWorkspace) -> std::future::Ready<CoreResult<bool>> {
+    fn in_state(
+        s: WorkspaceState,
+    ) -> impl Fn(StoredWorkspace) -> std::future::Ready<CoreResult<bool>> {
         move |c| std::future::ready(Ok(c.state == s))
     }
 
-    async fn finish_hibernate(&self, ns: String, w: StoredWorkspace, trigger: LifecycleTrigger) -> CoreResult<()> {
+    async fn finish_hibernate(
+        &self,
+        ns: String,
+        w: StoredWorkspace,
+        trigger: LifecycleTrigger,
+    ) -> CoreResult<()> {
         let runtime = self.runtime_of(&ns, &w)?;
         let r = match runtime.hibernate(&w.box_ref).await {
             Ok(r) => r,
             Err(e) => {
                 let failed = self
-                    .transition(&ns, &w.key, Self::in_state(WorkspaceState::Hibernating), |c| {
-                        self.fail(WorkspaceState::Ready, "Hibernate failed", &e, c)
-                    })
+                    .transition(
+                        &ns,
+                        &w.key,
+                        Self::in_state(WorkspaceState::Hibernating),
+                        |c| self.fail(WorkspaceState::Ready, "Hibernate failed", &e, c),
+                    )
                     .await?;
                 if failed.is_some() {
-                    self.record(&ns, &w, LifecycleKind::Hibernate, trigger, Some(&e)).await?;
+                    self.record(&ns, &w, LifecycleKind::Hibernate, trigger, Some(&e))
+                        .await?;
                 }
                 return Ok(());
             }
         };
         let done = self
-            .transition(&ns, &w.key, Self::in_state(WorkspaceState::Hibernating), |c| {
-                let mut n = self.enter(WorkspaceState::Hibernated, c);
-                n.box_ref = r.clone();
-                n
-            })
+            .transition(
+                &ns,
+                &w.key,
+                Self::in_state(WorkspaceState::Hibernating),
+                |c| {
+                    let mut n = self.enter(WorkspaceState::Hibernated, c);
+                    n.box_ref = r.clone();
+                    n
+                },
+            )
             .await?;
         if done.is_none() {
             // Deleted meanwhile: don't leak the snapshot.
             let _ = runtime.destroy(&r).await;
             return Ok(());
         }
-        self.record(&ns, &w, LifecycleKind::Hibernate, trigger, None).await?;
+        self.record(&ns, &w, LifecycleKind::Hibernate, trigger, None)
+            .await?;
         // A message that arrived while hibernating wakes it straight back up.
-        if self.messages_in(&ns, &w.key, &[MessageStatus::Queued]).await? {
-            self.start_resume(&ns, &w.key, LifecycleTrigger::Message).await?;
+        if self
+            .messages_in(&ns, &w.key, &[MessageStatus::Queued])
+            .await?
+        {
+            self.start_resume(&ns, &w.key, LifecycleTrigger::Message)
+                .await?;
         }
         Ok(())
     }
 
-    async fn finish_resume(&self, ns: String, w: StoredWorkspace, trigger: LifecycleTrigger) -> CoreResult<()> {
+    async fn finish_resume(
+        &self,
+        ns: String,
+        w: StoredWorkspace,
+        trigger: LifecycleTrigger,
+    ) -> CoreResult<()> {
         let runtime = self.runtime_of(&ns, &w)?;
         let r = match runtime.resume(&w.box_ref).await {
             Ok(r) => r,
@@ -311,7 +361,8 @@ impl Lifecycle {
                     })
                     .await?;
                 if failed.is_some() {
-                    self.record(&ns, &w, LifecycleKind::Resume, trigger, Some(&e)).await?;
+                    self.record(&ns, &w, LifecycleKind::Resume, trigger, Some(&e))
+                        .await?;
                 }
                 return Ok(());
             }
@@ -331,10 +382,16 @@ impl Lifecycle {
             let _ = runtime.destroy(&r).await;
             return Ok(());
         }
-        self.record(&ns, &w, LifecycleKind::Resume, trigger, None).await
+        self.record(&ns, &w, LifecycleKind::Resume, trigger, None)
+            .await
     }
 
-    fn spawn_hibernate(&self, ns: &str, w: StoredWorkspace, trigger: LifecycleTrigger) -> JoinHandle<()> {
+    fn spawn_hibernate(
+        &self,
+        ns: &str,
+        w: StoredWorkspace,
+        trigger: LifecycleTrigger,
+    ) -> JoinHandle<()> {
         let me = self.clone();
         let ns = ns.to_string();
         self.track(async move {
@@ -344,7 +401,12 @@ impl Lifecycle {
         })
     }
 
-    fn spawn_resume(&self, ns: &str, w: StoredWorkspace, trigger: LifecycleTrigger) -> JoinHandle<()> {
+    fn spawn_resume(
+        &self,
+        ns: &str,
+        w: StoredWorkspace,
+        trigger: LifecycleTrigger,
+    ) -> JoinHandle<()> {
         let me = self.clone();
         let ns = ns.to_string();
         self.track(async move {
@@ -384,7 +446,12 @@ impl Lifecycle {
     }
 
     /// hibernated → resuming.
-    async fn start_resume(&self, ns: &str, key: &str, trigger: LifecycleTrigger) -> CoreResult<Option<Started>> {
+    async fn start_resume(
+        &self,
+        ns: &str,
+        key: &str,
+        trigger: LifecycleTrigger,
+    ) -> CoreResult<Option<Started>> {
         let w = self
             .transition(ns, key, Self::in_state(WorkspaceState::Hibernated), |c| {
                 self.enter(WorkspaceState::Resuming, c)
@@ -436,11 +503,17 @@ impl Lifecycle {
             return err(ErrorKind::NotFound, format!("Workspace '{key}' not found"));
         };
         let state = current.value.state;
-        if matches!(state, WorkspaceState::Hibernating | WorkspaceState::Hibernated) {
+        if matches!(
+            state,
+            WorkspaceState::Hibernating | WorkspaceState::Hibernated
+        ) {
             return Ok(current.value.wire());
         }
         if state != WorkspaceState::Ready {
-            return err(ErrorKind::Conflict, format!("Workspace '{key}' is {}", state.as_str()));
+            return err(
+                ErrorKind::Conflict,
+                format!("Workspace '{key}' is {}", state.as_str()),
+            );
         }
         if !self.can_hibernate(ns, &current.value)? {
             return err(
@@ -448,7 +521,10 @@ impl Lifecycle {
                 format!("Workspace '{key}' runs on a box that can't hibernate"),
             );
         }
-        match self.start_hibernate(ns, key, LifecycleTrigger::Api, None).await? {
+        match self
+            .start_hibernate(ns, key, LifecycleTrigger::Api, None)
+            .await?
+        {
             Some(s) => Ok(s.workspace.wire()),
             None => err(
                 ErrorKind::Conflict,
@@ -466,11 +542,17 @@ impl Lifecycle {
             return Ok(current.value.wire());
         }
         if state != WorkspaceState::Hibernated {
-            return err(ErrorKind::Conflict, format!("Workspace '{key}' is {}", state.as_str()));
+            return err(
+                ErrorKind::Conflict,
+                format!("Workspace '{key}' is {}", state.as_str()),
+            );
         }
         match self.start_resume(ns, key, LifecycleTrigger::Api).await? {
             Some(s) => Ok(s.workspace.wire()),
-            None => err(ErrorKind::Conflict, format!("Workspace '{key}' changed state; retry")),
+            None => err(
+                ErrorKind::Conflict,
+                format!("Workspace '{key}' changed state; retry"),
+            ),
         }
     }
 
@@ -536,16 +618,23 @@ impl Lifecycle {
                             report.hibernated += 1;
                         }
                     } else if w.state == WorkspaceState::Hibernated
-                        && self.messages_in(ns, &w.key, &[MessageStatus::Queued]).await?
+                        && self
+                            .messages_in(ns, &w.key, &[MessageStatus::Queued])
+                            .await?
                     {
-                        if let Some(s) = self.start_resume(ns, &w.key, LifecycleTrigger::Message).await? {
+                        if let Some(s) = self
+                            .start_resume(ns, &w.key, LifecycleTrigger::Message)
+                            .await?
+                        {
                             let _ = s.done.await;
                             report.resumed += 1;
                         }
-                    } else if matches!(w.state, WorkspaceState::Hibernating | WorkspaceState::Resuming)
-                        && parse_f(w.state_since.as_deref().unwrap_or(&w.last_active_at))
-                            + self.0.d.stuck_after_ms as f64
-                            <= at
+                    } else if matches!(
+                        w.state,
+                        WorkspaceState::Hibernating | WorkspaceState::Resuming
+                    ) && parse_f(w.state_since.as_deref().unwrap_or(&w.last_active_at))
+                        + self.0.d.stuck_after_ms as f64
+                        <= at
                         && self.retry_stuck(ns, w).await?
                     {
                         report.retried += 1;

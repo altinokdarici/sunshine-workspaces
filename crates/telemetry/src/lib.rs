@@ -76,7 +76,10 @@ pub fn log(level: Level, msg: &str, attrs: Map<String, Value>) {
 }
 
 fn now_ms() -> i64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis() as i64
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as i64
 }
 
 #[derive(Clone)]
@@ -105,7 +108,10 @@ struct Instruments {
 /// Starts the OpenTelemetry SDK when an endpoint is given (needs a tokio runtime).
 pub fn start_telemetry(o: TelemetryOptions) -> Result<Telemetry, String> {
     let Some(endpoint) = o.endpoint.filter(|e| !e.is_empty()) else {
-        return Ok(Telemetry { enabled: false, inner: None });
+        return Ok(Telemetry {
+            enabled: false,
+            inner: None,
+        });
     };
     let base = endpoint.trim_end_matches('/').to_string();
     let resource = Resource::new([KeyValue::new(
@@ -126,8 +132,13 @@ pub fn start_telemetry(o: TelemetryOptions) -> Result<Telemetry, String> {
         .with_endpoint(format!("{base}/v1/metrics"))
         .build()
         .map_err(|e| e.to_string())?;
-    let reader = PeriodicReader::builder(metrics, runtime::Tokio).with_interval(Duration::from_secs(15)).build();
-    let meters = SdkMeterProvider::builder().with_reader(reader).with_resource(resource).build();
+    let reader = PeriodicReader::builder(metrics, runtime::Tokio)
+        .with_interval(Duration::from_secs(15))
+        .build();
+    let meters = SdkMeterProvider::builder()
+        .with_reader(reader)
+        .with_resource(resource)
+        .build();
 
     let mut scope = InstrumentationScope::builder(SCOPE);
     if let Some(v) = o.service_version.clone() {
@@ -137,7 +148,10 @@ pub fn start_telemetry(o: TelemetryOptions) -> Result<Telemetry, String> {
     let tracer = traces.tracer_with_scope(scope.clone());
     let meter = meters.meter_with_scope(scope);
     let instruments = Instruments {
-        message_count: meter.u64_counter("workspaces.messages").with_description("Finished messages, by outcome.").build(),
+        message_count: meter
+            .u64_counter("workspaces.messages")
+            .with_description("Finished messages, by outcome.")
+            .build(),
         message_duration: meter
             .f64_histogram("workspaces.message.duration")
             .with_description("Message time from queued to finished, by outcome.")
@@ -153,17 +167,30 @@ pub fn start_telemetry(o: TelemetryOptions) -> Result<Telemetry, String> {
             .with_description("Tokens by model and type (input, output, cache_read).")
             .with_unit("{token}")
             .build(),
-        credits: meter.f64_counter("workspaces.ai_credits").with_description("AI credits (AIC) reported by Copilot, by model.").build(),
-        tool_calls: meter.u64_counter("workspaces.tool.calls").with_description("Tool calls, by tool and outcome.").build(),
+        credits: meter
+            .f64_counter("workspaces.ai_credits")
+            .with_description("AI credits (AIC) reported by Copilot, by model.")
+            .build(),
+        tool_calls: meter
+            .u64_counter("workspaces.tool.calls")
+            .with_description("Tool calls, by tool and outcome.")
+            .build(),
         box_duration: meter
             .f64_histogram("workspaces.box.operation.duration")
-            .with_description("Box create (cold start), hibernate and resume, by outcome and trigger.")
+            .with_description(
+                "Box create (cold start), hibernate and resume, by outcome and trigger.",
+            )
             .with_unit("s")
             .build(),
     };
     Ok(Telemetry {
         enabled: true,
-        inner: Some(Arc::new(Inner { tracer, traces, meters, instruments })),
+        inner: Some(Arc::new(Inner {
+            tracer,
+            traces,
+            meters,
+            instruments,
+        })),
     })
 }
 
@@ -200,15 +227,28 @@ fn outcome_of(m: &Message) -> &'static str {
     if m.usage.as_ref().is_some_and(|u| u.aborted) {
         return "aborted";
     }
-    if m.status == MessageStatus::Failed && m.error.as_deref().is_some_and(|e| e.starts_with("lost")) {
+    if m.status == MessageStatus::Failed
+        && m.error.as_deref().is_some_and(|e| e.starts_with("lost"))
+    {
         return "lost";
     }
     m.status.as_str()
 }
 
 impl Inner {
-    fn start(&self, name: String, start: Option<f64>, kind: SpanKind, attrs: Vec<KeyValue>, parent: &Context) -> Context {
-        let mut b = self.tracer.span_builder(name).with_kind(kind).with_attributes(attrs);
+    fn start(
+        &self,
+        name: String,
+        start: Option<f64>,
+        kind: SpanKind,
+        attrs: Vec<KeyValue>,
+        parent: &Context,
+    ) -> Context {
+        let mut b = self
+            .tracer
+            .span_builder(name)
+            .with_kind(kind)
+            .with_attributes(attrs);
         if let Some(s) = start {
             b = b.with_start_time(at(s));
         }
@@ -233,9 +273,20 @@ impl Inner {
     fn event_spans(&self, run: &Context, spans: &[EventSpan]) {
         let mut parents: std::collections::HashMap<String, Context> = Default::default();
         for s in spans {
-            let parent = s.parent_id.as_ref().and_then(|p| parents.get(p)).unwrap_or(run).clone();
+            let parent = s
+                .parent_id
+                .as_ref()
+                .and_then(|p| parents.get(p))
+                .unwrap_or(run)
+                .clone();
             let attrs = s.attributes.iter().filter_map(|(k, v)| kv(k, v)).collect();
-            let cx = self.start(s.name.clone(), Some(s.start_ms), SpanKind::Internal, attrs, &parent);
+            let cx = self.start(
+                s.name.clone(),
+                Some(s.start_ms),
+                SpanKind::Internal,
+                attrs,
+                &parent,
+            );
             if s.kind == EventKind::Subagent {
                 parents.insert(s.id.clone(), cx.clone());
             }
@@ -249,7 +300,12 @@ impl Inner {
         let created = ms(Some(&m.created_at));
         let started = ms(m.started_at.as_deref());
         let finished = ms(m.finished_at.as_deref());
-        let ws = || vec![KeyValue::new("workspaces.namespace", info.namespace.to_string())];
+        let ws = || {
+            vec![KeyValue::new(
+                "workspaces.namespace",
+                info.namespace.to_string(),
+            )]
+        };
         let mut attrs = ws();
         attrs.push(KeyValue::new("workspaces.workspace", info.key.to_string()));
         attrs.push(KeyValue::new("workspaces.message.id", m.id.clone()));
@@ -268,12 +324,24 @@ impl Inner {
             }
         }
         let ok = m.status == MessageStatus::Done;
-        let root = self.start("message".into(), created, SpanKind::Internal, attrs, &Context::new());
+        let root = self.start(
+            "message".into(),
+            created,
+            SpanKind::Internal,
+            attrs,
+            &Context::new(),
+        );
         let ins = &self.instruments;
         if let Some(started) = started {
             let q = self.start("queue".into(), created, SpanKind::Internal, vec![], &root);
             Self::end(&q, true, Some(started), None);
-            let run = self.start("run".into(), Some(started), SpanKind::Internal, vec![], &root);
+            let run = self.start(
+                "run".into(),
+                Some(started),
+                SpanKind::Internal,
+                vec![],
+                &root,
+            );
             let spans = build_spans(info.events);
             self.event_spans(&run, &spans);
             for s in spans.iter().filter(|s| s.kind == EventKind::Tool) {
@@ -305,7 +373,11 @@ impl Inner {
                 a.push(KeyValue::new("gen_ai.request.model", mu.model.clone()));
                 a
             };
-            for (t, v) in [("input", mu.tokens.input), ("output", mu.tokens.output), ("cache_read", mu.tokens.cache_read)] {
+            for (t, v) in [
+                ("input", mu.tokens.input),
+                ("output", mu.tokens.output),
+                ("cache_read", mu.tokens.cache_read),
+            ] {
                 let mut a = base();
                 a.push(KeyValue::new("gen_ai.token.type", t));
                 ins.token_usage.add(v, &a);
@@ -340,7 +412,9 @@ impl Inner {
             &Context::new(),
         );
         Self::end(&cx, e.ok, ms(Some(&e.finished_at)), e.error.as_deref());
-        self.instruments.box_duration.record(e.duration_ms / 1000.0, &base);
+        self.instruments
+            .box_duration
+            .record(e.duration_ms / 1000.0, &base);
         let sc = cx.span().span_context().clone();
         let mut a = Map::new();
         a.insert("trace_id".into(), sc.trace_id().to_string().into());
@@ -352,7 +426,11 @@ impl Inner {
         if let Some(err) = &e.error {
             a.insert("error".into(), err.clone().into());
         }
-        log(if e.ok { Level::Info } else { Level::Warn }, &format!("box {}", e.kind.as_str()), a);
+        log(
+            if e.ok { Level::Info } else { Level::Warn },
+            &format!("box {}", e.kind.as_str()),
+            a,
+        );
     }
 }
 
@@ -368,13 +446,29 @@ impl Observer for TelemetryObserver {
 }
 
 impl Telemetry {
+    /// Telemetry that is off: no spans, no metrics.
+    pub fn disabled() -> Self {
+        Telemetry {
+            enabled: false,
+            inner: None,
+        }
+    }
+
     /// Hooks for `create_core`; `None` when telemetry is off.
     pub fn observer(&self) -> Option<Arc<dyn Observer>> {
-        self.inner.clone().map(|i| Arc::new(TelemetryObserver(i)) as Arc<dyn Observer>)
+        self.inner
+            .clone()
+            .map(|i| Arc::new(TelemetryObserver(i)) as Arc<dyn Observer>)
     }
 
     /// Runs one HTTP request in a server span named `<method> <route>`; `run` returns the status.
-    pub async fn trace_request<F: Future<Output = u16>>(&self, method: &str, path: &str, route: &str, run: F) -> u16 {
+    pub async fn trace_request<F: Future<Output = u16>>(
+        &self,
+        method: &str,
+        path: &str,
+        route: &str,
+        run: F,
+    ) -> u16 {
         let Some(inner) = &self.inner else {
             return run.await;
         };
@@ -382,7 +476,13 @@ impl Telemetry {
             KeyValue::new("http.request.method", method.to_string()),
             KeyValue::new("url.path", path.to_string()),
         ];
-        let cx = inner.start(format!("{method} {path}"), None, SpanKind::Server, attrs, &Context::current());
+        let cx = inner.start(
+            format!("{method} {path}"),
+            None,
+            SpanKind::Server,
+            attrs,
+            &Context::current(),
+        );
         let status = run.with_context(cx.clone()).await;
         let span = cx.span();
         span.update_name(format!("{method} {route}"));
@@ -396,14 +496,25 @@ impl Telemetry {
     }
 
     /// Runs one core call in a span named `core.<group>.<fn>`; an `Err` marks it failed with the error code.
-    pub async fn trace_core<T, F: Future<Output = Result<T, CoreError>>>(&self, name: &str, run: F) -> Result<T, CoreError> {
+    pub async fn trace_core<T, F: Future<Output = Result<T, CoreError>>>(
+        &self,
+        name: &str,
+        run: F,
+    ) -> Result<T, CoreError> {
         let Some(inner) = &self.inner else {
             return run.await;
         };
-        let cx = inner.start(name.to_string(), None, SpanKind::Internal, vec![], &Context::current());
+        let cx = inner.start(
+            name.to_string(),
+            None,
+            SpanKind::Internal,
+            vec![],
+            &Context::current(),
+        );
         let out = run.with_context(cx.clone()).await;
         if let Err(e) = &out {
-            cx.span().set_status(Status::error(e.kind.as_str().to_string()));
+            cx.span()
+                .set_status(Status::error(e.kind.as_str().to_string()));
         }
         cx.span().end();
         out
@@ -448,11 +559,15 @@ mod tests {
         })
         .unwrap();
         let line = t
-            .trace_core("core.test.run", async { Ok::<_, CoreError>(log_line(Level::Info, "x", Map::new())) })
+            .trace_core("core.test.run", async {
+                Ok::<_, CoreError>(log_line(Level::Info, "x", Map::new()))
+            })
             .await
             .unwrap();
         let v: Value = serde_json::from_str(&line).unwrap();
         assert_eq!(v["trace_id"].as_str().unwrap().len(), 32);
-        tokio::task::spawn_blocking(move || t.shutdown()).await.unwrap();
+        tokio::task::spawn_blocking(move || t.shutdown())
+            .await
+            .unwrap();
     }
 }

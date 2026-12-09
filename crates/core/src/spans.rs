@@ -65,7 +65,10 @@ pub fn build_spans(events: &[SessionEvent]) -> Vec<EventSpan> {
                 attributes.insert("gen_ai.request.model".into(), json!(model));
                 attributes.insert("gen_ai.usage.input_tokens".into(), n("inputTokens"));
                 attributes.insert("gen_ai.usage.output_tokens".into(), n("outputTokens"));
-                attributes.insert("gen_ai.usage.cache_read_tokens".into(), n("cacheReadTokens"));
+                attributes.insert(
+                    "gen_ai.usage.cache_read_tokens".into(),
+                    n("cacheReadTokens"),
+                );
                 if let Some(i) = str(u.get("initiator")) {
                     attributes.insert("copilot.initiator".into(), json!(i));
                 }
@@ -107,7 +110,11 @@ pub fn build_spans(events: &[SessionEvent]) -> Vec<EventSpan> {
                     EventSpan {
                         id: id.into(),
                         parent_id,
-                        kind: if tool { SpanKind::Tool } else { SpanKind::Subagent },
+                        kind: if tool {
+                            SpanKind::Tool
+                        } else {
+                            SpanKind::Subagent
+                        },
                         name: if tool {
                             format!("execute_tool {name}")
                         } else {
@@ -141,7 +148,8 @@ pub fn build_spans(events: &[SessionEvent]) -> Vec<EventSpan> {
                 if let Some(code) =
                     num(obj(data.get("shellExecution")).and_then(|s| s.get("exitCode")))
                 {
-                    span.attributes.insert("process.exit.code".into(), json!(code));
+                    span.attributes
+                        .insert("process.exit.code".into(), json!(code));
                 }
                 spans.push(span);
             }
@@ -152,6 +160,10 @@ pub fn build_spans(events: &[SessionEvent]) -> Vec<EventSpan> {
         span.end_ms = span.start_ms.max(last);
         spans.push(span);
     }
-    spans.sort_by(|a, b| a.start_ms.partial_cmp(&b.start_ms).unwrap_or(std::cmp::Ordering::Equal));
+    spans.sort_by(|a, b| {
+        a.start_ms
+            .partial_cmp(&b.start_ms)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
     spans
 }

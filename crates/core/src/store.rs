@@ -115,7 +115,11 @@ impl Store {
         }
     }
 
-    async fn read<T: for<'de> Deserialize<'de>>(&self, p: &str, k: &str) -> R<Option<Versioned<T>>> {
+    async fn read<T: for<'de> Deserialize<'de>>(
+        &self,
+        p: &str,
+        k: &str,
+    ) -> R<Option<Versioned<T>>> {
         match self.backend.get(p, k).await? {
             Some(e) => Ok(Some(Versioned {
                 value: from_json(e.value)?,
@@ -157,7 +161,10 @@ impl Store {
 
     async fn count_states(&self, ns: &str) -> R<StateCounts> {
         let mut counts = StateCounts::new();
-        for w in self.scan::<StoredWorkspace>(&workspaces_of(ns), None, None).await? {
+        for w in self
+            .scan::<StoredWorkspace>(&workspaces_of(ns), None, None)
+            .await?
+        {
             *counts.entry(w.state).or_insert(0.0) += 1.0;
         }
         Ok(counts)
@@ -212,7 +219,13 @@ impl Store {
 
     /// Writes a message. When it becomes finished, an outbox row is written in
     /// the same batch, then applied to the namespace's totals.
-    async fn write_message(&self, ns: &str, key: &str, m: &Message, etag: Option<String>) -> R<bool> {
+    async fn write_message(
+        &self,
+        ns: &str,
+        key: &str,
+        m: &Message,
+        etag: Option<String>,
+    ) -> R<bool> {
         let partition = messages_of(ns, key);
         let mut was_finished = false;
         if let Some(etag) = &etag {
@@ -254,7 +267,11 @@ impl Store {
         let partition = workspaces_of(ns);
         let mut ops = vec![];
         if let Some(b) = before {
-            ops.push(Op::delete(&partition, &expiry_key(&b.expires_at, &b.key), None));
+            ops.push(Op::delete(
+                &partition,
+                &expiry_key(&b.expires_at, &b.key),
+                None,
+            ));
         }
         if let Some(a) = after {
             let key = expiry_key(&a.expires_at, &a.key);
@@ -275,13 +292,22 @@ impl Store {
 
     // ---- workspaces ----
 
-    pub async fn get_workspace(&self, ns: &str, key: &str) -> R<Option<Versioned<StoredWorkspace>>> {
+    pub async fn get_workspace(
+        &self,
+        ns: &str,
+        key: &str,
+    ) -> R<Option<Versioned<StoredWorkspace>>> {
         self.read(&workspaces_of(ns), key).await
     }
 
     pub async fn create_workspace(&self, ns: &str, w: &StoredWorkspace) -> R<bool> {
         self.write_workspace(ns, || async {
-            if self.backend.get(&workspaces_of(ns), &w.key).await?.is_some() {
+            if self
+                .backend
+                .get(&workspaces_of(ns), &w.key)
+                .await?
+                .is_some()
+            {
                 return Ok(None);
             }
             let mut ops = vec![Op::put(&workspaces_of(ns), &w.key, to_json(w), None)];
@@ -297,7 +323,9 @@ impl Store {
 
     pub async fn update_workspace(&self, ns: &str, w: &StoredWorkspace, etag: &str) -> R<bool> {
         self.write_workspace(ns, || async {
-            let current = self.read::<StoredWorkspace>(&workspaces_of(ns), &w.key).await?;
+            let current = self
+                .read::<StoredWorkspace>(&workspaces_of(ns), &w.key)
+                .await?;
             let Some(current) = current.filter(|c| c.etag == etag) else {
                 return Ok(None);
             };
@@ -319,7 +347,9 @@ impl Store {
 
     pub async fn delete_workspace(&self, ns: &str, key: &str, etag: &str) -> R<bool> {
         self.write_workspace(ns, || async {
-            let current = self.read::<StoredWorkspace>(&workspaces_of(ns), key).await?;
+            let current = self
+                .read::<StoredWorkspace>(&workspaces_of(ns), key)
+                .await?;
             let Some(current) = current.filter(|c| c.etag == etag) else {
                 return Ok(None);
             };
@@ -366,7 +396,12 @@ impl Store {
     /// Indexes workspaces written before the expiry index existed; a no-op once done.
     pub async fn backfill_expiry(&self, ns: &str) -> R<()> {
         let partition = workspaces_of(ns);
-        if self.backend.get(&partition, EXPIRY_DONE_KEY).await?.is_some() {
+        if self
+            .backend
+            .get(&partition, EXPIRY_DONE_KEY)
+            .await?
+            .is_some()
+        {
             return Ok(());
         }
         for w in self.scan::<StoredWorkspace>(&partition, None, None).await? {
@@ -383,12 +418,17 @@ impl Store {
             )])
             .await?;
         }
-        self.put(&partition, EXPIRY_DONE_KEY, json!(true), None).await?;
+        self.put(&partition, EXPIRY_DONE_KEY, json!(true), None)
+            .await?;
         Ok(())
     }
 
     /// Workspaces sorted by key, starting after `after`, matching every filter.
-    pub async fn list_workspaces(&self, ns: &str, o: &WorkspaceListOptions) -> R<Vec<StoredWorkspace>> {
+    pub async fn list_workspaces(
+        &self,
+        ns: &str,
+        o: &WorkspaceListOptions,
+    ) -> R<Vec<StoredWorkspace>> {
         let mut items = vec![];
         for w in self
             .scan::<StoredWorkspace>(&workspaces_of(ns), o.after.as_deref(), o.prefix.as_deref())
@@ -416,7 +456,12 @@ impl Store {
         self.write_message(ns, key, m, Some(etag.to_string())).await
     }
 
-    pub async fn get_message(&self, ns: &str, key: &str, id: &str) -> R<Option<Versioned<Message>>> {
+    pub async fn get_message(
+        &self,
+        ns: &str,
+        key: &str,
+        id: &str,
+    ) -> R<Option<Versioned<Message>>> {
         self.read(&messages_of(ns, key), id).await
     }
 
@@ -436,7 +481,9 @@ impl Store {
     }
 
     pub async fn delete_messages(&self, ns: &str, key: &str) -> R<()> {
-        self.aggregates.drain(ns, key, &messages_of(ns, key)).await?;
+        self.aggregates
+            .drain(ns, key, &messages_of(ns, key))
+            .await?;
         self.clear(&messages_of(ns, key)).await
     }
 
@@ -502,7 +549,13 @@ impl Store {
 
     /// Lines from `offset`; stops before exceeding `max_bytes` (UTF-16 units),
     /// but always returns at least one line when any remain.
-    pub async fn read_session(&self, ns: &str, key: &str, offset: f64, max_bytes: f64) -> R<SessionRead> {
+    pub async fn read_session(
+        &self,
+        ns: &str,
+        key: &str,
+        offset: f64,
+        max_bytes: f64,
+    ) -> R<SessionRead> {
         let mut lines = vec![];
         let mut bytes = 0.0;
         let mut next = offset;
@@ -545,7 +598,8 @@ impl Store {
     // ---- lifecycle ----
 
     pub async fn append_lifecycle(&self, ns: &str, key: &str, e: &LifecycleEvent) -> R<()> {
-        self.put(&lifecycle_of(ns, key), &e.id, to_json(e), None).await?;
+        self.put(&lifecycle_of(ns, key), &e.id, to_json(e), None)
+            .await?;
         Ok(())
     }
 

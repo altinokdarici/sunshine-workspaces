@@ -13,7 +13,9 @@ use crate::lifecycle::touch;
 use crate::redact::redact_line;
 use crate::store::{Store, Versioned, WorkspaceListOptions};
 use crate::time::{iso, parse_f, Clock};
-use crate::types::{Message, MessageList, MessageResult, MessageStatus, MessageTimings, SessionPage};
+use crate::types::{
+    Message, MessageList, MessageResult, MessageStatus, MessageTimings, SessionPage,
+};
 use crate::usage::{build_usage, parse_event, SessionEvent};
 use crate::{err, new_id, notify, CoreResult, Ctx, ErrorKind, MessageFinished, Observer};
 
@@ -92,10 +94,15 @@ impl Messages {
     async fn claim(&self, ns: &str, key: &str) -> CoreResult<Option<Message>> {
         loop {
             let all = self.store().list_messages(ns, key).await?;
-            if let Some(r) = all.iter().find(|m| m.value.status == MessageStatus::Running) {
+            if let Some(r) = all
+                .iter()
+                .find(|m| m.value.status == MessageStatus::Running)
+            {
                 return Ok(Some(r.value.clone()));
             }
-            let Some(queued) = all.into_iter().find(|m| m.value.status == MessageStatus::Queued)
+            let Some(queued) = all
+                .into_iter()
+                .find(|m| m.value.status == MessageStatus::Queued)
             else {
                 return Ok(None);
             };
@@ -105,7 +112,11 @@ impl Messages {
             m.started_at = Some(at.clone());
             m.heartbeat_at = Some(at.clone());
             m.session_offset = Some(self.store().count_session(ns, key).await?);
-            if self.store().update_message(ns, key, &m, &queued.etag).await? {
+            if self
+                .store()
+                .update_message(ns, key, &m, &queued.etag)
+                .await?
+            {
                 // Starts the turn in the session log, before any of the agent's events for it.
                 let marker = json!({ "type": TURN_EVENT, "messageId": m.id, "ts": at });
                 self.store()
@@ -124,7 +135,10 @@ impl Messages {
         let mut events = vec![];
         let mut in_turn = false;
         loop {
-            let page = self.store().read_session(ns, key, offset, READ_BUDGET).await?;
+            let page = self
+                .store()
+                .read_session(ns, key, offset, READ_BUDGET)
+                .await?;
             for line in &page.lines {
                 let Some(event) = parse_event(line) else {
                     continue;
@@ -146,7 +160,12 @@ impl Messages {
     }
 
     /// `m` finished: adds its timings and usage.
-    async fn finish(&self, ns: &str, key: &str, mut m: Message) -> CoreResult<(Message, Vec<SessionEvent>)> {
+    async fn finish(
+        &self,
+        ns: &str,
+        key: &str,
+        mut m: Message,
+    ) -> CoreResult<(Message, Vec<SessionEvent>)> {
         let events = self.events_of(ns, key, &m).await?;
         m.timings = Some(timings_of(&m));
         if let Some(u) = build_usage(&events) {
@@ -208,7 +227,13 @@ impl Messages {
     }
 
     /// Checks a box token against the hash on the workspace record.
-    pub async fn authorize(&self, _ctx: &Ctx, ns: &str, key: &str, token: Option<&str>) -> CoreResult<()> {
+    pub async fn authorize(
+        &self,
+        _ctx: &Ctx,
+        ns: &str,
+        key: &str,
+        token: Option<&str>,
+    ) -> CoreResult<()> {
         let w = self.store().get_workspace(ns, key).await?;
         let expected = w.and_then(|w| w.value.token_hash);
         let (Some(token), Some(expected)) = (token.filter(|t| !t.is_empty()), expected) else {
@@ -226,7 +251,13 @@ impl Messages {
     /// Long-poll for the agent host: the running message if there is one (so a
     /// restarted host resumes it), else the oldest queued message claimed as
     /// running. `None` once `wait_ms` passes. Cancelled by dropping the future.
-    pub async fn next(&self, _ctx: &Ctx, ns: &str, key: &str, wait_ms: u64) -> CoreResult<Option<Message>> {
+    pub async fn next(
+        &self,
+        _ctx: &Ctx,
+        ns: &str,
+        key: &str,
+        wait_ms: u64,
+    ) -> CoreResult<Option<Message>> {
         let deadline = Instant::now() + Duration::from_millis(wait_ms);
         loop {
             if let Some(m) = self.claim(ns, key).await? {
@@ -241,11 +272,20 @@ impl Messages {
     }
 
     /// Appends the box's session-log lines, redacted. Turn markers from the box are dropped.
-    pub async fn append_events(&self, _ctx: &Ctx, ns: &str, key: &str, lines: &[String]) -> CoreResult<Accepted> {
+    pub async fn append_events(
+        &self,
+        _ctx: &Ctx,
+        ns: &str,
+        key: &str,
+        lines: &[String],
+    ) -> CoreResult<Accepted> {
         if !self.exists(ns, key).await? {
             return err(ErrorKind::NotFound, format!("Workspace '{key}' not found"));
         }
-        let kept: Vec<String> = lines.iter().filter_map(|l| redact_line(l, TURN_EVENT)).collect();
+        let kept: Vec<String> = lines
+            .iter()
+            .filter_map(|l| redact_line(l, TURN_EVENT))
+            .collect();
         self.store().append_session(ns, key, &kept).await?;
         Ok(Accepted {
             accepted: kept.len(),
@@ -253,11 +293,20 @@ impl Messages {
     }
 
     /// Up to 2 MiB of the session log from line `offset`.
-    pub async fn session(&self, _ctx: &Ctx, ns: &str, key: &str, offset: f64) -> CoreResult<SessionPage> {
+    pub async fn session(
+        &self,
+        _ctx: &Ctx,
+        ns: &str,
+        key: &str,
+        offset: f64,
+    ) -> CoreResult<SessionPage> {
         if !self.exists(ns, key).await? {
             return err(ErrorKind::NotFound, format!("Workspace '{key}' not found"));
         }
-        let r = self.store().read_session(ns, key, offset, READ_BUDGET).await?;
+        let r = self
+            .store()
+            .read_session(ns, key, offset, READ_BUDGET)
+            .await?;
         Ok(SessionPage {
             lines: r.lines,
             next_offset: r.next_offset,
@@ -266,7 +315,13 @@ impl Messages {
     }
 
     /// The agent host is still working on a running message.
-    pub async fn heartbeat(&self, _ctx: &Ctx, ns: &str, key: &str, id: &str) -> CoreResult<Message> {
+    pub async fn heartbeat(
+        &self,
+        _ctx: &Ctx,
+        ns: &str,
+        key: &str,
+        id: &str,
+    ) -> CoreResult<Message> {
         loop {
             let Some(existing) = self.store().get_message(ns, key, id).await? else {
                 return err(ErrorKind::NotFound, format!("Message '{id}' not found"));
@@ -274,12 +329,19 @@ impl Messages {
             if existing.value.status != MessageStatus::Running {
                 return err(
                     ErrorKind::Conflict,
-                    format!("Message '{id}' is {}, not running", existing.value.status.as_str()),
+                    format!(
+                        "Message '{id}' is {}, not running",
+                        existing.value.status.as_str()
+                    ),
                 );
             }
             let mut m = existing.value;
             m.heartbeat_at = Some(self.now_iso());
-            if self.store().update_message(ns, key, &m, &existing.etag).await? {
+            if self
+                .store()
+                .update_message(ns, key, &m, &existing.etag)
+                .await?
+            {
                 return Ok(m.wire());
             }
         }
@@ -379,8 +441,15 @@ impl Messages {
         }
         m.finished_at = Some(self.now_iso());
         let (m, events) = self.finish(ns, key, m).await?;
-        if !self.store().update_message(ns, key, &m, &existing.etag).await? {
-            return err(ErrorKind::Conflict, format!("Message '{id}' was modified concurrently"));
+        if !self
+            .store()
+            .update_message(ns, key, &m, &existing.etag)
+            .await?
+        {
+            return err(
+                ErrorKind::Conflict,
+                format!("Message '{id}' was modified concurrently"),
+            );
         }
         touch(self.store(), &self.0.now, ns, key).await?;
         self.finished(ns, key, &m, &events);

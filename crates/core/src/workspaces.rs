@@ -10,8 +10,8 @@ use crate::messages::new_box_token;
 use crate::store::{Store, Versioned, WorkspaceListOptions};
 use crate::time::{iso, parse_f, Clock};
 use crate::types::{
-    CreateWorkspace, Labels, LifecycleKind, LifecycleTrigger, MessageStatus, StoredWorkspace, Workspace,
-    UpdateWorkspace, WorkspaceError, WorkspaceList, WorkspaceListQuery, WorkspaceState,
+    CreateWorkspace, Labels, LifecycleKind, LifecycleTrigger, MessageStatus, StoredWorkspace,
+    UpdateWorkspace, Workspace, WorkspaceError, WorkspaceList, WorkspaceListQuery, WorkspaceState,
 };
 use crate::{err, CoreError, CoreResult, Ctx, Defs, ErrorKind, Observer, RuntimeFor};
 
@@ -78,7 +78,7 @@ struct Inner {
 pub struct Workspaces(Arc<Inner>);
 
 enum Claim {
-    Claimed(StoredWorkspace),
+    Claimed(Box<StoredWorkspace>),
     Busy,
     Gone,
 }
@@ -102,7 +102,12 @@ impl Workspaces {
     /// The delete path: destroys the box (and its snapshots), then the
     /// workspace's messages (applying their totals), session log, lifecycle
     /// log and record (updating the state counter and expiry index).
-    async fn remove(&self, ns: &str, existing: &StoredWorkspace, trigger: LifecycleTrigger) -> CoreResult<()> {
+    async fn remove(
+        &self,
+        ns: &str,
+        existing: &StoredWorkspace,
+        trigger: LifecycleTrigger,
+    ) -> CoreResult<()> {
         let d = self.d();
         let started_at = self.now_iso();
         let Some(settings) = existing
@@ -120,8 +125,19 @@ impl Workspaces {
             Err(e) => Err(e),
         };
         if let Err(e) = destroyed {
-            report_delete(&d.now, &d.observer, ns, &existing.key, trigger, &started_at, Some(&e));
-            return err(ErrorKind::Unavailable, format!("Box could not be destroyed: {e}"));
+            report_delete(
+                &d.now,
+                &d.observer,
+                ns,
+                &existing.key,
+                trigger,
+                &started_at,
+                Some(&e),
+            );
+            return err(
+                ErrorKind::Unavailable,
+                format!("Box could not be destroyed: {e}"),
+            );
         }
         d.store.delete_messages(ns, &existing.key).await?;
         d.store.delete_session(ns, &existing.key).await?;
@@ -137,12 +153,25 @@ impl Workspaces {
                 }
             }
         }
-        report_delete(&d.now, &d.observer, ns, &existing.key, trigger, &started_at, None);
+        report_delete(
+            &d.now,
+            &d.observer,
+            ns,
+            &existing.key,
+            trigger,
+            &started_at,
+            None,
+        );
         Ok(())
     }
 
     /// Claims an expired, idle workspace for deletion by moving it to `deleting` (etag CAS).
-    async fn claim_expired(&self, ns: &str, current: &Versioned<StoredWorkspace>, at: &str) -> CoreResult<Claim> {
+    async fn claim_expired(
+        &self,
+        ns: &str,
+        current: &Versioned<StoredWorkspace>,
+        at: &str,
+    ) -> CoreResult<Claim> {
         let w = &current.value;
         if w.expires_at.as_str() > at {
             return Ok(Claim::Gone);
@@ -154,21 +183,30 @@ impl Workspaces {
             return Ok(Claim::Busy);
         }
         let messages = self.d().store.list_messages(ns, &w.key).await?;
-        if messages
-            .iter()
-            .any(|m| matches!(m.value.status, MessageStatus::Queued | MessageStatus::Running))
-        {
+        if messages.iter().any(|m| {
+            matches!(
+                m.value.status,
+                MessageStatus::Queued | MessageStatus::Running
+            )
+        }) {
             return Ok(Claim::Busy);
         }
         let mut claimed = w.clone();
         claimed.state = WorkspaceState::Deleting;
         claimed.state_since = Some(at.to_string());
         // A concurrent write (a message, a touch, another sweeper) wins; retried next pass.
-        Ok(if self.d().store.update_workspace(ns, &claimed, &current.etag).await? {
-            Claim::Claimed(claimed)
-        } else {
-            Claim::Busy
-        })
+        Ok(
+            if self
+                .d()
+                .store
+                .update_workspace(ns, &claimed, &current.etag)
+                .await?
+            {
+                Claim::Claimed(Box::new(claimed))
+            } else {
+                Claim::Busy
+            },
+        )
     }
 
     async fn sweep(&self, namespaces: Vec<String>) -> CoreResult<ExpirySweepReport> {
@@ -189,7 +227,7 @@ impl Workspaces {
                         report.skipped += 1;
                         continue;
                     }
-                    Claim::Claimed(c) => c,
+                    Claim::Claimed(c) => *c,
                 };
                 let removed = self.remove(ns, &claimed, LifecycleTrigger::Expiry).await;
                 let e = match removed {
@@ -233,13 +271,22 @@ impl Workspaces {
         Ok(report)
     }
 
-    pub async fn create(&self, _ctx: &Ctx, ns: &str, key: &str, input: CreateWorkspace) -> CoreResult<Workspace> {
+    pub async fn create(
+        &self,
+        _ctx: &Ctx,
+        ns: &str,
+        key: &str,
+        input: CreateWorkspace,
+    ) -> CoreResult<Workspace> {
         let d = self.d();
         let Some(def) = d.defs.get(ns) else {
             return err(ErrorKind::NotFound, format!("Namespace '{ns}' not found"));
         };
         if d.store.get_workspace(ns, key).await?.is_some() {
-            return err(ErrorKind::Conflict, format!("Workspace '{key}' already exists"));
+            return err(
+                ErrorKind::Conflict,
+                format!("Workspace '{key}' already exists"),
+            );
         }
         let created_at = self.now_iso();
         let ttl = input.ttl.unwrap_or_else(|| def.default_ttl.clone());
@@ -282,7 +329,10 @@ impl Workspaces {
         };
         if !d.store.create_workspace(ns, &stored).await? {
             let _ = runtime.destroy(&box_ref).await;
-            return err(ErrorKind::Conflict, format!("Workspace '{key}' already exists"));
+            return err(
+                ErrorKind::Conflict,
+                format!("Workspace '{key}' already exists"),
+            );
         }
         record_lifecycle(
             &d.store,
@@ -306,7 +356,12 @@ impl Workspaces {
         }
     }
 
-    pub async fn list(&self, _ctx: &Ctx, ns: &str, q: WorkspaceListQuery) -> CoreResult<WorkspaceList> {
+    pub async fn list(
+        &self,
+        _ctx: &Ctx,
+        ns: &str,
+        q: WorkspaceListQuery,
+    ) -> CoreResult<WorkspaceList> {
         if !self.d().defs.contains_key(ns) {
             return err(ErrorKind::NotFound, format!("Namespace '{ns}' not found"));
         }
@@ -324,7 +379,11 @@ impl Workspaces {
                 },
             )
             .await?;
-        let items: Vec<_> = page.iter().take(q.limit).map(StoredWorkspace::summary).collect();
+        let items: Vec<_> = page
+            .iter()
+            .take(q.limit)
+            .map(StoredWorkspace::summary)
+            .collect();
         let next_cursor = match items.last() {
             Some(last) if page.len() > q.limit => Some(last.key.clone()),
             _ => None,
@@ -332,7 +391,13 @@ impl Workspaces {
         Ok(WorkspaceList { items, next_cursor })
     }
 
-    pub async fn update(&self, _ctx: &Ctx, ns: &str, key: &str, input: UpdateWorkspace) -> CoreResult<Workspace> {
+    pub async fn update(
+        &self,
+        _ctx: &Ctx,
+        ns: &str,
+        key: &str,
+        input: UpdateWorkspace,
+    ) -> CoreResult<Workspace> {
         let store = &self.d().store;
         let Some(existing) = store.get_workspace(ns, key).await? else {
             return err(ErrorKind::NotFound, format!("Workspace '{key}' not found"));
@@ -342,7 +407,10 @@ impl Workspaces {
         w.labels = input.labels.unwrap_or_default();
         w.expires_at = expires_at(&w.last_active_at, &w.ttl);
         if !store.update_workspace(ns, &w, &existing.etag).await? {
-            return err(ErrorKind::Conflict, format!("Workspace '{key}' was modified concurrently"));
+            return err(
+                ErrorKind::Conflict,
+                format!("Workspace '{key}' was modified concurrently"),
+            );
         }
         Ok(w.wire())
     }
@@ -351,7 +419,8 @@ impl Workspaces {
         let Some(existing) = self.d().store.get_workspace(ns, key).await? else {
             return err(ErrorKind::NotFound, format!("Workspace '{key}' not found"));
         };
-        self.remove(ns, &existing.value, LifecycleTrigger::Api).await
+        self.remove(ns, &existing.value, LifecycleTrigger::Api)
+            .await
     }
 
     /// Deletes workspaces whose `expiresAt` has passed, oldest first, via the

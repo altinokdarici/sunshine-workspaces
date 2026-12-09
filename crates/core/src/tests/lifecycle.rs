@@ -18,7 +18,9 @@ struct Gated {
 #[async_trait]
 impl BoxRuntime for Gated {
     fn capabilities(&self) -> BoxCapabilities {
-        BoxCapabilities { snapshot: self.snapshot }
+        BoxCapabilities {
+            snapshot: self.snapshot,
+        }
     }
     async fn create(&self, spec: BoxSpec) -> Result<BoxRef, BoxError> {
         self.inner.create(spec).await
@@ -49,7 +51,12 @@ struct Env {
 
 impl Env {
     async fn state(&self) -> WorkspaceState {
-        self.core.workspaces.get(&ctx(), "n", "w").await.unwrap().state
+        self.core
+            .workspaces
+            .get(&ctx(), "n", "w")
+            .await
+            .unwrap()
+            .state
     }
     fn hold(&self) -> oneshot::Sender<()> {
         let (tx, rx) = oneshot::channel();
@@ -60,13 +67,21 @@ impl Env {
 
 async fn setup_with(idle: Option<Option<&str>>, snapshot: Snapshot) -> Env {
     let clock = ManualClock::at("2026-01-01T00:00:00Z");
-    let rt = Arc::new(Gated { inner: fake_runtime(), snapshot, gate: Mutex::new(None), fail_resume: Mutex::new(false) });
+    let rt = Arc::new(Gated {
+        inner: fake_runtime(),
+        snapshot,
+        gate: Mutex::new(None),
+        fail_resume: Mutex::new(false),
+    });
     let mut n = ns("n");
     if let Some(i) = idle {
         n.idle_timeout = i.map(String::from);
     }
     let core = core_with(&clock, vec![n], Some(rt.clone()));
-    core.workspaces.create(&ctx(), "n", "w", Default::default()).await.unwrap();
+    core.workspaces
+        .create(&ctx(), "n", "w", Default::default())
+        .await
+        .unwrap();
     Env { core, rt, clock }
 }
 
@@ -78,11 +93,30 @@ async fn setup() -> Env {
 async fn hibernates_to_snapshot_and_resumes() {
     let e = setup().await;
     assert_eq!(e.rt.inner.boxes().len(), 1);
-    assert_eq!(e.core.lifecycle.hibernate(&ctx(), "n", "w").await.unwrap().state, WorkspaceState::Hibernating);
+    assert_eq!(
+        e.core
+            .lifecycle
+            .hibernate(&ctx(), "n", "w")
+            .await
+            .unwrap()
+            .state,
+        WorkspaceState::Hibernating
+    );
     e.core.lifecycle.settle().await;
     assert_eq!(e.state().await, WorkspaceState::Hibernated);
-    assert_eq!((e.rt.inner.boxes().len(), e.rt.inner.snapshots().len()), (0, 1));
-    assert_eq!(e.core.lifecycle.resume(&ctx(), "n", "w").await.unwrap().state, WorkspaceState::Resuming);
+    assert_eq!(
+        (e.rt.inner.boxes().len(), e.rt.inner.snapshots().len()),
+        (0, 1)
+    );
+    assert_eq!(
+        e.core
+            .lifecycle
+            .resume(&ctx(), "n", "w")
+            .await
+            .unwrap()
+            .state,
+        WorkspaceState::Resuming
+    );
     e.core.lifecycle.settle().await;
     assert_eq!(e.state().await, WorkspaceState::Ready);
     assert_eq!(e.rt.inner.boxes().len(), 1);
@@ -91,7 +125,13 @@ async fn hibernates_to_snapshot_and_resumes() {
         .as_array()
         .unwrap()
         .iter()
-        .map(|e| (e["kind"].as_str().unwrap().to_string(), e["trigger"].as_str().unwrap().to_string(), e["ok"].as_bool().unwrap()))
+        .map(|e| {
+            (
+                e["kind"].as_str().unwrap().to_string(),
+                e["trigger"].as_str().unwrap().to_string(),
+                e["ok"].as_bool().unwrap(),
+            )
+        })
         .collect();
     let want = [
         (LifecycleKind::Create, LifecycleTrigger::Api),
@@ -108,9 +148,25 @@ async fn hibernates_to_snapshot_and_resumes() {
 #[tokio::test]
 async fn refuses_hibernate_when_queued_and_resume_ready_is_noop() {
     let e = setup().await;
-    assert_eq!(e.core.lifecycle.resume(&ctx(), "n", "w").await.unwrap().state, WorkspaceState::Ready);
+    assert_eq!(
+        e.core
+            .lifecycle
+            .resume(&ctx(), "n", "w")
+            .await
+            .unwrap()
+            .state,
+        WorkspaceState::Ready
+    );
     e.core.messages.send(&ctx(), "n", "w", "hi").await.unwrap();
-    assert_eq!(e.core.lifecycle.hibernate(&ctx(), "n", "w").await.unwrap_err().kind, ErrorKind::Conflict);
+    assert_eq!(
+        e.core
+            .lifecycle
+            .hibernate(&ctx(), "n", "w")
+            .await
+            .unwrap_err()
+            .kind,
+        ErrorKind::Conflict
+    );
 }
 
 #[tokio::test]
@@ -152,7 +208,11 @@ async fn hibernates_idle_after_timeout() {
 #[tokio::test]
 async fn no_hibernate_when_busy_or_disabled() {
     let busy = setup().await;
-    busy.core.messages.send(&ctx(), "n", "w", "hi").await.unwrap();
+    busy.core
+        .messages
+        .send(&ctx(), "n", "w", "hi")
+        .await
+        .unwrap();
     busy.clock.advance(60 * 60_000);
     busy.core.reaper.sweep(&ctx()).await;
     assert_eq!(busy.state().await, WorkspaceState::Ready);
@@ -166,7 +226,15 @@ async fn no_hibernate_when_busy_or_disabled() {
 #[tokio::test]
 async fn never_hibernates_without_snapshot() {
     let e = setup_with(Some(Some("PT10M")), Snapshot::None).await;
-    assert_eq!(e.core.lifecycle.hibernate(&ctx(), "n", "w").await.unwrap_err().kind, ErrorKind::Conflict);
+    assert_eq!(
+        e.core
+            .lifecycle
+            .hibernate(&ctx(), "n", "w")
+            .await
+            .unwrap_err()
+            .kind,
+        ErrorKind::Conflict
+    );
     e.clock.advance(60 * 60_000);
     e.core.reaper.sweep(&ctx()).await;
     assert_eq!(e.state().await, WorkspaceState::Ready);

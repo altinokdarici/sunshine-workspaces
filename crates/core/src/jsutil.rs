@@ -45,7 +45,11 @@ pub fn locale_cmp(a: &str, b: &str) -> Ordering {
             if x != y {
                 let (xl, yl) = (x.is_lowercase(), y.is_lowercase());
                 if xl != yl {
-                    return if xl { Ordering::Less } else { Ordering::Greater };
+                    return if xl {
+                        Ordering::Less
+                    } else {
+                        Ordering::Greater
+                    };
                 }
                 return x.cmp(&y);
             }

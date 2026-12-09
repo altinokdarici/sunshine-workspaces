@@ -22,7 +22,8 @@ impl ManualClock {
         ManualClock(Arc::new(AtomicI64::new(parse(iso).expect("valid time"))))
     }
     pub fn set(&self, iso: &str) {
-        self.0.store(parse(iso).expect("valid time"), Ordering::SeqCst);
+        self.0
+            .store(parse(iso).expect("valid time"), Ordering::SeqCst);
     }
     pub fn advance(&self, ms: i64) {
         self.0.fetch_add(ms, Ordering::SeqCst);
@@ -65,7 +66,10 @@ mod tests {
     fn round_trips_iso() {
         let ms = parse("2026-01-01T00:00:00Z").unwrap();
         assert_eq!(iso(ms), "2026-01-01T00:00:00.000Z");
-        assert_eq!(parse("2026-01-01T00:00:00.123+01:00").map(iso).unwrap(), "2025-12-31T23:00:00.123Z");
+        assert_eq!(
+            parse("2026-01-01T00:00:00.123+01:00").map(iso).unwrap(),
+            "2025-12-31T23:00:00.123Z"
+        );
         assert!(parse("nope").is_none());
     }
 }

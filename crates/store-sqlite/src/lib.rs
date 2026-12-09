@@ -215,7 +215,10 @@ mod tests {
                 .unwrap();
         }
         let s = crate::sqlite_store(path).unwrap();
-        assert_eq!(s.get("p", "k").await.unwrap().unwrap().value, json!({"a": 1}));
+        assert_eq!(
+            s.get("p", "k").await.unwrap().unwrap().value,
+            json!({"a": 1})
+        );
         let _ = std::fs::remove_file(path);
     }
 }

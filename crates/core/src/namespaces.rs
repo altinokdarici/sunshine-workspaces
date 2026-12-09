@@ -78,7 +78,11 @@ impl Namespaces {
         sorted.sort_by(|a, b| a.name.cmp(&b.name));
         let page: Vec<_> = sorted
             .into_iter()
-            .filter(|d| q.cursor.as_ref().is_none_or(|c| d.name.as_str() > c.as_str()))
+            .filter(|d| {
+                q.cursor
+                    .as_ref()
+                    .is_none_or(|c| d.name.as_str() > c.as_str())
+            })
             .collect();
         let mut items = vec![];
         for d in page.iter().take(q.limit) {

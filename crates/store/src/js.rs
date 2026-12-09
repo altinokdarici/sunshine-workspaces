@@ -57,6 +57,52 @@ fn write(out: &mut String, value: &Value) {
     }
 }
 
+/// `JSON.stringify(value, null, 2)`.
+pub fn stringify_pretty(value: &Value) -> String {
+    let mut out = String::new();
+    write_pretty(&mut out, value, 0);
+    out
+}
+
+fn write_pretty(out: &mut String, value: &Value, depth: usize) {
+    let pad = |out: &mut String, d: usize| {
+        out.push('\n');
+        out.push_str(&"  ".repeat(d));
+    };
+    match value {
+        Value::Array(items) if !items.is_empty() => {
+            out.push('[');
+            for (i, v) in items.iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                pad(out, depth + 1);
+                write_pretty(out, v, depth + 1);
+            }
+            pad(out, depth);
+            out.push(']');
+        }
+        Value::Object(map) if !map.is_empty() => {
+            out.push('{');
+            let mut keys: Vec<&String> = map.keys().filter(|k| array_index(k).is_some()).collect();
+            keys.sort_by_key(|k| array_index(k));
+            keys.extend(map.keys().filter(|k| array_index(k).is_none()));
+            for (i, k) in keys.into_iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                pad(out, depth + 1);
+                write_str(out, k);
+                out.push_str(": ");
+                write_pretty(out, &map[k.as_str()], depth + 1);
+            }
+            pad(out, depth);
+            out.push('}');
+        }
+        v => write(out, v),
+    }
+}
+
 /// Keys JS objects order first: canonical integers below 2^32 - 1.
 fn array_index(k: &str) -> Option<u32> {
     if k.is_empty() || k.len() > 10 || (k.len() > 1 && k.starts_with('0')) {
@@ -105,12 +151,20 @@ pub fn number(n: f64) -> String {
     let body = if k <= n_exp && n_exp <= 21 {
         format!("{digits}{}", "0".repeat((n_exp - k) as usize))
     } else if 0 < n_exp && n_exp <= 21 {
-        format!("{}.{}", &digits[..n_exp as usize], &digits[n_exp as usize..])
+        format!(
+            "{}.{}",
+            &digits[..n_exp as usize],
+            &digits[n_exp as usize..]
+        )
     } else if -6 < n_exp && n_exp <= 0 {
         format!("0.{}{digits}", "0".repeat((-n_exp) as usize))
     } else {
         let e = n_exp - 1;
-        let es = if e >= 0 { format!("+{e}") } else { e.to_string() };
+        let es = if e >= 0 {
+            format!("+{e}")
+        } else {
+            e.to_string()
+        };
         if k == 1 {
             format!("{digits}e{es}")
         } else {

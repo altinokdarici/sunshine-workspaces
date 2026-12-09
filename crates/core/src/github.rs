@@ -46,14 +46,16 @@ pub struct FetchResponse {
 }
 
 /// An HTTP client; injectable for tests. `Err` is a network failure.
-pub type Fetch = Arc<dyn Fn(FetchRequest) -> BoxFuture<'static, Result<FetchResponse, String>> + Send + Sync>;
+pub type Fetch =
+    Arc<dyn Fn(FetchRequest) -> BoxFuture<'static, Result<FetchResponse, String>> + Send + Sync>;
 
 pub fn default_fetch() -> Fetch {
     let client = reqwest::Client::new();
     Arc::new(move |req: FetchRequest| {
         let client = client.clone();
         Box::pin(async move {
-            let method = reqwest::Method::from_bytes(req.method.as_bytes()).map_err(|e| e.to_string())?;
+            let method =
+                reqwest::Method::from_bytes(req.method.as_bytes()).map_err(|e| e.to_string())?;
             let mut b = client.request(method, &req.url);
             for (k, v) in &req.headers {
                 b = b.header(k, v);
@@ -94,7 +96,9 @@ pub fn sign_app_jwt(app_id: f64, private_key: &str, now_s: i64) -> Result<(Strin
         b64url(&json!({ "alg": "RS256", "typ": "JWT" })),
         b64url(&json!({ "iat": now_s - 60, "exp": exp, "iss": ws_store::js::num(app_id) })),
     );
-    let sig = signing_key(private_key)?.try_sign(body.as_bytes()).map_err(|e| e.to_string())?;
+    let sig = signing_key(private_key)?
+        .try_sign(body.as_bytes())
+        .map_err(|e| e.to_string())?;
     let sig = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(sig.to_bytes());
     Ok((format!("{body}.{sig}"), exp))
 }
@@ -139,7 +143,13 @@ enum Lookup {
 }
 
 impl Github {
-    pub fn new(store: Store, apps: HashMap<String, GithubAppDef>, fetch: Fetch, now: Clock, api_url: String) -> Self {
+    pub fn new(
+        store: Store,
+        apps: HashMap<String, GithubAppDef>,
+        fetch: Fetch,
+        now: Clock,
+        api_url: String,
+    ) -> Self {
         Github(Arc::new(Inner {
             store,
             apps,
@@ -150,7 +160,13 @@ impl Github {
         }))
     }
 
-    async fn call(&self, method: &str, path: &str, auth: &str, body: Option<String>) -> Result<FetchResponse, String> {
+    async fn call(
+        &self,
+        method: &str,
+        path: &str,
+        auth: &str,
+        body: Option<String>,
+    ) -> Result<FetchResponse, String> {
         let mut headers = vec![
             ("accept".into(), "application/vnd.github+json".into()),
             ("authorization".into(), format!("Bearer {auth}")),
@@ -194,16 +210,27 @@ impl Github {
         }
         for kind in ["orgs", "users"] {
             let res = self
-                .call("GET", &format!("/{kind}/{}/installation", encode_uri_component(owner)), jwt, None)
+                .call(
+                    "GET",
+                    &format!("/{kind}/{}/installation", encode_uri_component(owner)),
+                    jwt,
+                    None,
+                )
                 .await?;
             if res.status == 404 {
                 continue;
             }
             if !(200..300).contains(&res.status) {
-                return Ok(Lookup::Failed(format!("installation lookup: {}", res.status)));
+                return Ok(Lookup::Failed(format!(
+                    "installation lookup: {}",
+                    res.status
+                )));
             }
             let v: Value = serde_json::from_str(&res.body).map_err(|e| e.to_string())?;
-            let id = v.get("id").and_then(Value::as_f64).ok_or("installation lookup: no id")?;
+            let id = v
+                .get("id")
+                .and_then(Value::as_f64)
+                .ok_or("installation lookup: no id")?;
             self.0
                 .state
                 .lock()
@@ -215,7 +242,12 @@ impl Github {
         Ok(Lookup::Missing)
     }
 
-    async fn mint(&self, ns: &str, app: &GithubAppDef, message_id: &str) -> Result<CoreResult<GithubToken>, String> {
+    async fn mint(
+        &self,
+        ns: &str,
+        app: &GithubAppDef,
+        message_id: &str,
+    ) -> Result<CoreResult<GithubToken>, String> {
         let jwt = self.jwt_for(ns, app)?;
         let id = match self.installation_id(&jwt, app).await? {
             Lookup::Missing => {
@@ -236,18 +268,28 @@ impl Github {
         let res = self
             .call(
                 "POST",
-                &format!("/app/installations/{}/access_tokens", ws_store::js::number(id)),
+                &format!(
+                    "/app/installations/{}/access_tokens",
+                    ws_store::js::number(id)
+                ),
                 &jwt,
                 Some(body),
             )
             .await?;
         if !(200..300).contains(&res.status) {
-            return Ok(err(ErrorKind::Unavailable, format!("GitHub token mint: {}", res.status)));
+            return Ok(err(
+                ErrorKind::Unavailable,
+                format!("GitHub token mint: {}", res.status),
+            ));
         }
         let raw: Value = serde_json::from_str(&res.body).map_err(|e| e.to_string())?;
         let (Some(token), Some(expires_at)) = (
-            raw.get("token").and_then(Value::as_str).filter(|s| !s.is_empty()),
-            raw.get("expires_at").and_then(Value::as_str).filter(|s| !s.is_empty()),
+            raw.get("token")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty()),
+            raw.get("expires_at")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty()),
         ) else {
             return Err("invalid token response".into());
         };
@@ -266,7 +308,13 @@ impl Github {
     }
 
     /// A fresh installation token for a running message of `ns`.
-    pub async fn token(&self, _ctx: &Ctx, ns: &str, key: &str, message_id: &str) -> CoreResult<GithubToken> {
+    pub async fn token(
+        &self,
+        _ctx: &Ctx,
+        ns: &str,
+        key: &str,
+        message_id: &str,
+    ) -> CoreResult<GithubToken> {
         let Some(app) = self.0.apps.get(ns) else {
             return err(
                 ErrorKind::NotFound,
@@ -275,7 +323,10 @@ impl Github {
         };
         let m = self.0.store.get_message(ns, key, message_id).await?;
         if m.map(|m| m.value.status) != Some(MessageStatus::Running) {
-            return err(ErrorKind::Conflict, format!("Message '{message_id}' is not running"));
+            return err(
+                ErrorKind::Conflict,
+                format!("Message '{message_id}' is not running"),
+            );
         }
         match self.mint(ns, app, message_id).await {
             Ok(r) => r,
@@ -285,11 +336,21 @@ impl Github {
 
     /// Revokes every token issued for `message_id`. Never fails.
     pub async fn release(&self, message_id: &str) {
-        let tokens = self.0.state.lock().unwrap().issued.remove(message_id).unwrap_or_default();
+        let tokens = self
+            .0
+            .state
+            .lock()
+            .unwrap()
+            .issued
+            .remove(message_id)
+            .unwrap_or_default();
         let revokes = tokens.iter().map(|t| async move {
             matches!(
                 self.call("DELETE", "/installation/token", t, None).await,
-                Ok(FetchResponse { status: 204 | 401, .. })
+                Ok(FetchResponse {
+                    status: 204 | 401,
+                    ..
+                })
             )
         });
         futures::future::join_all(revokes).await;

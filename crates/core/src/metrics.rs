@@ -9,17 +9,25 @@ use crate::store::{Store, WorkspaceListOptions};
 use crate::time::{iso, parse_f, Clock};
 use crate::types::{LifecycleEvent, LifecycleKind, Message, MessageStatus, TokenCounts};
 use crate::usage::{merge_models, merge_tools, round4};
-use crate::{err, Ctx, CoreResult, Defs, ErrorKind};
+use crate::{err, CoreResult, Ctx, Defs, ErrorKind};
 
 /// Count, true median and max of the durations of successful `kind` events.
 pub fn stat_pair(events: &[LifecycleEvent], kind: LifecycleKind) -> Value {
-    let mut v: Vec<f64> = events.iter().filter(|e| e.kind == kind && e.ok).map(|e| e.duration_ms).collect();
+    let mut v: Vec<f64> = events
+        .iter()
+        .filter(|e| e.kind == kind && e.ok)
+        .map(|e| e.duration_ms)
+        .collect();
     v.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
     if v.is_empty() {
         return json!({ "count": 0 });
     }
     let mid = v.len() / 2;
-    let p50 = if v.len() % 2 == 1 { v[mid] } else { (v[mid - 1] + v[mid]) / 2.0 };
+    let p50 = if v.len() % 2 == 1 {
+        v[mid]
+    } else {
+        (v[mid - 1] + v[mid]) / 2.0
+    };
     json!({ "count": v.len(), "p50Ms": p50, "maxMs": v[v.len() - 1] })
 }
 
@@ -48,16 +56,28 @@ impl Segment {
 
 /// Running vs hibernated segments of a box from its successful lifecycle
 /// events (oldest first). The last segment is open.
-pub fn box_timeline(created_at: &str, events: &[LifecycleEvent], started: &[Option<String>], now: i64) -> Vec<Segment> {
+pub fn box_timeline(
+    created_at: &str,
+    events: &[LifecycleEvent],
+    started: &[Option<String>],
+    now: i64,
+) -> Vec<Segment> {
     let mut segments: Vec<Segment> = vec![];
     let mut open: Option<(&'static str, String)> = None;
-    let close = |open: &mut Option<(&'static str, String)>, segments: &mut Vec<Segment>, to: &str| {
-        if let Some((state, from)) = open.take() {
-            let f = parse_f(&from);
-            let end = parse_f(to).max(f);
-            segments.push(Segment { state, from, to: Some(iso(end as i64)), duration_ms: end - f, messages: 0.0 });
-        }
-    };
+    let close =
+        |open: &mut Option<(&'static str, String)>, segments: &mut Vec<Segment>, to: &str| {
+            if let Some((state, from)) = open.take() {
+                let f = parse_f(&from);
+                let end = parse_f(to).max(f);
+                segments.push(Segment {
+                    state,
+                    from,
+                    to: Some(iso(end as i64)),
+                    duration_ms: end - f,
+                    messages: 0.0,
+                });
+            }
+        };
     for e in events.iter().filter(|e| e.ok) {
         match e.kind {
             LifecycleKind::Create => {
@@ -85,12 +105,20 @@ pub fn box_timeline(created_at: &str, events: &[LifecycleEvent], started: &[Opti
     }
     if let Some((state, from)) = open {
         let d = (now as f64 - parse_f(&from)).max(0.0);
-        segments.push(Segment { state, from, to: None, duration_ms: d, messages: 0.0 });
+        segments.push(Segment {
+            state,
+            from,
+            to: None,
+            duration_ms: d,
+            messages: 0.0,
+        });
     }
     for at in started.iter().flatten() {
         let at = parse_f(at);
         if let Some(s) = segments.iter_mut().find(|s| {
-            s.state == "running" && parse_f(&s.from) <= at && s.to.as_ref().is_none_or(|t| at <= parse_f(t))
+            s.state == "running"
+                && parse_f(&s.from) <= at
+                && s.to.as_ref().is_none_or(|t| at <= parse_f(t))
         }) {
             s.messages += 1.0;
         }
@@ -98,12 +126,25 @@ pub fn box_timeline(created_at: &str, events: &[LifecycleEvent], started: &[Opti
     segments
 }
 
-fn build_workspace_metrics(created_at: &str, state: &str, messages: &[Message], events: Vec<LifecycleEvent>, now: i64) -> Value {
+fn build_workspace_metrics(
+    created_at: &str,
+    state: &str,
+    messages: &[Message],
+    events: Vec<LifecycleEvent>,
+    now: i64,
+) -> Value {
     let (mut done, mut failed, mut active, mut metered, mut aborted) = (0.0, 0.0, 0.0, 0.0, 0.0);
     let (mut nano, mut premium) = (0.0, 0.0);
     let mut tokens = TokenCounts::default();
-    let (mut llm, mut user, mut agent, mut tool_calls, mut tool_failures, mut subagents, mut errors) =
-        (0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+    let (
+        mut llm,
+        mut user,
+        mut agent,
+        mut tool_calls,
+        mut tool_failures,
+        mut subagents,
+        mut errors,
+    ) = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
     let (mut active_ms, mut wall_ms, mut queue_ms) = (0.0, 0.0, 0.0);
     let mut latency = empty_latency();
     let (mut models, mut tools) = (vec![], vec![]);
@@ -150,15 +191,34 @@ fn build_workspace_metrics(created_at: &str, state: &str, messages: &[Message], 
             o.insert("error".into(), json!(s));
         }
         if let Some(u) = &m.usage {
-            o.insert("usage".into(), serde_json::to_value(u).unwrap_or(Value::Null));
+            o.insert(
+                "usage".into(),
+                serde_json::to_value(u).unwrap_or(Value::Null),
+            );
         }
-        o.insert("timings".into(), serde_json::to_value(&timings).unwrap_or(Value::Null));
+        o.insert(
+            "timings".into(),
+            serde_json::to_value(&timings).unwrap_or(Value::Null),
+        );
         by_message.push(Value::Object(o));
     }
-    let started: Vec<Option<String>> = messages.iter().map(|m| m.started_at.clone().filter(|s| !s.is_empty())).collect();
+    let started: Vec<Option<String>> = messages
+        .iter()
+        .map(|m| m.started_at.clone().filter(|s| !s.is_empty()))
+        .collect();
     let segments = box_timeline(created_at, &events, &started, now);
-    let sum = |st: &str| segments.iter().filter(|s| s.state == st).map(|s| s.duration_ms).sum::<f64>();
-    let cache = if tokens.input != 0.0 { json!((tokens.cache_read / tokens.input).min(1.0)) } else { Value::Null };
+    let sum = |st: &str| {
+        segments
+            .iter()
+            .filter(|s| s.state == st)
+            .map(|s| s.duration_ms)
+            .sum::<f64>()
+    };
+    let cache = if tokens.input != 0.0 {
+        json!((tokens.cache_read / tokens.input).min(1.0))
+    } else {
+        Value::Null
+    };
     json!({
         "totals": {
             "messages": messages.len(),
@@ -224,7 +284,14 @@ impl Metrics {
             loop {
                 let page = self
                     .store
-                    .list_workspaces(ns, &WorkspaceListOptions { after: after.clone(), limit: PAGE, ..Default::default() })
+                    .list_workspaces(
+                        ns,
+                        &WorkspaceListOptions {
+                            after: after.clone(),
+                            limit: PAGE,
+                            ..Default::default()
+                        },
+                    )
                     .await?;
                 for w in &page {
                     self.store.backfill_workspace(ns, &w.key).await?;
@@ -234,7 +301,10 @@ impl Metrics {
                     break;
                 }
             }
-            self.store.aggregates.mark_backfilled(ns, &iso((self.now)())).await?;
+            self.store
+                .aggregates
+                .mark_backfilled(ns, &iso((self.now)()))
+                .await?;
         }
         Ok(())
     }
@@ -243,8 +313,20 @@ impl Metrics {
         let Some(w) = self.store.get_workspace(ns, key).await? else {
             return err(ErrorKind::NotFound, format!("Workspace '{key}' not found"));
         };
-        let messages: Vec<Message> = self.store.list_messages(ns, key).await?.into_iter().map(|m| m.value.wire()).collect();
+        let messages: Vec<Message> = self
+            .store
+            .list_messages(ns, key)
+            .await?
+            .into_iter()
+            .map(|m| m.value.wire())
+            .collect();
         let events = self.store.list_lifecycle(ns, key).await?;
-        Ok(build_workspace_metrics(&w.value.created_at, w.value.state.as_str(), &messages, events, (self.now)()))
+        Ok(build_workspace_metrics(
+            &w.value.created_at,
+            w.value.state.as_str(),
+            &messages,
+            events,
+            (self.now)(),
+        ))
     }
 }

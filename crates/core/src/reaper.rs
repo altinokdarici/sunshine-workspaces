@@ -29,7 +29,11 @@ pub struct Reaper {
 
 impl Reaper {
     pub fn new(messages: Messages, lifecycle: Lifecycle, defs: Defs) -> Self {
-        Self { messages, lifecycle, defs }
+        Self {
+            messages,
+            lifecycle,
+            defs,
+        }
     }
 
     fn names(&self) -> Vec<String> {
@@ -43,8 +47,17 @@ impl Reaper {
     /// One pass of every task.
     pub async fn sweep(&self, ctx: &Ctx) -> SweepReport {
         let lost = self.sweep_lost_messages(ctx).await.unwrap_or(0);
-        let boxes = self.lifecycle.sweep(ctx, &self.names()).await.unwrap_or_default();
-        SweepReport { lost, hibernated: boxes.hibernated, resumed: boxes.resumed, retried: boxes.retried }
+        let boxes = self
+            .lifecycle
+            .sweep(ctx, &self.names())
+            .await
+            .unwrap_or_default();
+        SweepReport {
+            lost,
+            hibernated: boxes.hibernated,
+            resumed: boxes.resumed,
+            retried: boxes.retried,
+        }
     }
 }
 
@@ -96,7 +109,11 @@ pub fn start_reaper_loop(reaper: Reaper, interval: Duration, log: Option<Log>) -
         let reaper = reaper.clone();
         let log = l.clone();
         async move {
-            let r = reaper.sweep(&Ctx { request_id: "reaper".into() }).await;
+            let r = reaper
+                .sweep(&Ctx {
+                    request_id: "reaper".into(),
+                })
+                .await;
             if r.lost + r.hibernated + r.resumed + r.retried > 0 {
                 if let Some(log) = log {
                     log(format!(
@@ -116,12 +133,20 @@ pub fn start_expiry_loop(workspaces: Workspaces, interval: Duration, log: Option
         let workspaces = workspaces.clone();
         let log = l.clone();
         async move {
-            let Ok(r) = workspaces.sweep_expired(&Ctx { request_id: "expiry".into() }).await else {
+            let Ok(r) = workspaces
+                .sweep_expired(&Ctx {
+                    request_id: "expiry".into(),
+                })
+                .await
+            else {
                 return;
             };
             let Some(log) = log else { return };
             for d in &r.deleted {
-                log(format!("expiry: deleted workspace {}/{} (expired {})", d.namespace, d.key, d.expires_at));
+                log(format!(
+                    "expiry: deleted workspace {}/{} (expired {})",
+                    d.namespace, d.key, d.expires_at
+                ));
             }
             if r.skipped > 0 || r.failed > 0 {
                 log(format!(

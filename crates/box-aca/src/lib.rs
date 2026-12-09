@@ -83,7 +83,12 @@ impl AcaBoxSettings {
                 return Err(format!("{name}: must not be empty"));
             }
         }
-        if s.region.is_empty() || !s.region.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit()) {
+        if s.region.is_empty()
+            || !s
+                .region
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+        {
             return Err("region: must match /^[a-z0-9]+$/".into());
         }
         if s.client_id.as_deref() == Some("") {
@@ -112,7 +117,9 @@ pub fn check_service_url(url: &str) -> Option<String> {
     if parsed.scheme() == "https" || loopback {
         None
     } else {
-        Some(format!("aca-sandbox boxes need an https service URL, got '{url}'"))
+        Some(format!(
+            "aca-sandbox boxes need an https service URL, got '{url}'"
+        ))
     }
 }
 
@@ -144,10 +151,16 @@ pub struct AcaError {
 
 impl AcaError {
     pub fn msg(m: impl Into<String>) -> Self {
-        AcaError { status: None, message: m.into() }
+        AcaError {
+            status: None,
+            message: m.into(),
+        }
     }
     pub fn not_found(m: impl Into<String>) -> Self {
-        AcaError { status: Some(404), message: m.into() }
+        AcaError {
+            status: Some(404),
+            message: m.into(),
+        }
     }
     fn is_not_found(&self) -> bool {
         self.status == Some(404)
@@ -169,7 +182,14 @@ pub trait AcaClient: Send + Sync {
     async fn list_snapshots(&self) -> AcaResult<Vec<AcaSnapshot>>;
     async fn delete_snapshot(&self, id: &str) -> AcaResult<()>;
     async fn list_disk_images(&self) -> AcaResult<Vec<AcaDiskImage>>;
-    async fn write_file(&self, id: &str, path: &str, content: &str, mode: Option<&str>, create_dirs: bool) -> AcaResult<()>;
+    async fn write_file(
+        &self,
+        id: &str,
+        path: &str,
+        content: &str,
+        mode: Option<&str>,
+        create_dirs: bool,
+    ) -> AcaResult<()>;
 }
 
 const PROJECT: &str = "workspaces";
@@ -259,7 +279,11 @@ fn parse_ref(r: &str) -> Result<Ref, BoxError> {
     if box_id.is_empty() || id.is_empty() {
         return Err(format!("not an aca-sandbox ref: {r}"));
     }
-    Ok(Ref { kind, box_id: box_id.into(), id: id.join("/") })
+    Ok(Ref {
+        kind,
+        box_id: box_id.into(),
+        id: id.join("/"),
+    })
 }
 
 fn shell_quote(v: &str) -> String {
@@ -281,7 +305,10 @@ impl AcaRuntimeOptions {
             client,
             timeout: Duration::from_secs(120),
             now: Arc::new(|| {
-                std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap()
+                    .as_millis() as u64
             }),
         }
     }
@@ -339,7 +366,12 @@ impl AcaRuntime {
                 .into_iter()
                 .find(|i| i.base.as_deref() == Some(image) && i.state.as_deref() == Some("Ready"))
                 .map(|i| i.id)
-                .ok_or_else(|| format!("no Ready disk image for {image} in {}", self.settings.sandbox_group))?
+                .ok_or_else(|| {
+                    format!(
+                        "no Ready disk image for {image} in {}",
+                        self.settings.sandbox_group
+                    )
+                })?
         };
         *cached = Some(id.clone());
         Ok(id)
@@ -356,10 +388,17 @@ impl AcaRuntime {
 
     /// Every sandbox of one box; errors if one carries foreign labels.
     async fn sandboxes_of(&self, box_id: &str) -> Result<Vec<AcaSandbox>, BoxError> {
-        let found = self.client.list_sandboxes(&[(BOX_LABEL, box_id)]).await.map_err(s)?;
+        let found = self
+            .client
+            .list_sandboxes(&[(BOX_LABEL, box_id)])
+            .await
+            .map_err(s)?;
         for sb in &found {
             if !Self::owned(&sb.labels, box_id) {
-                return Err(format!("refusing to touch sandbox {}: labels are not ours", sb.id));
+                return Err(format!(
+                    "refusing to touch sandbox {}: labels are not ours",
+                    sb.id
+                ));
             }
         }
         Ok(found)
@@ -380,7 +419,11 @@ impl AcaRuntime {
     }
 
     fn snapshot_belongs(snap: &AcaSnapshot, box_id: &str) -> bool {
-        let name = snap.labels.get("name").and_then(Value::as_str).unwrap_or(&snap.id);
+        let name = snap
+            .labels
+            .get("name")
+            .and_then(Value::as_str)
+            .unwrap_or(&snap.id);
         name.starts_with(&format!("{box_id}-"))
     }
 
@@ -403,9 +446,22 @@ impl AcaRuntime {
             body.insert("entrypoint".into(), json!(entrypoint()));
             body.insert("cmd".into(), json!(self.settings.command));
         }
-        let sandbox = self.wait(self.client.create_sandbox(Value::Object(body))).await.map_err(s)?;
+        let sandbox = self
+            .wait(self.client.create_sandbox(Value::Object(body)))
+            .await
+            .map_err(s)?;
         // The box has no swap, so let tools reserve more virtual memory than exists.
-        if let Err(e) = self.client.write_file(&sandbox.id, "/proc/sys/vm/overcommit_memory", "1", None, false).await {
+        if let Err(e) = self
+            .client
+            .write_file(
+                &sandbox.id,
+                "/proc/sys/vm/overcommit_memory",
+                "1",
+                None,
+                false,
+            )
+            .await
+        {
             self.delete_sandbox(&sandbox.id).await?;
             return Err(e.message);
         }
@@ -416,19 +472,36 @@ impl AcaRuntime {
 #[async_trait]
 impl BoxRuntime for AcaRuntime {
     fn capabilities(&self) -> BoxCapabilities {
-        BoxCapabilities { snapshot: Snapshot::Memory }
+        BoxCapabilities {
+            snapshot: Snapshot::Memory,
+        }
     }
 
     async fn create(&self, spec: BoxSpec) -> Result<BoxRef, BoxError> {
-        if let Some(e) = spec.env.get("WORKSPACES_URL").filter(|u| !u.is_empty()).and_then(|u| check_service_url(u)) {
+        if let Some(e) = spec
+            .env
+            .get("WORKSPACES_URL")
+            .filter(|u| !u.is_empty())
+            .and_then(|u| check_service_url(u))
+        {
             return Err(e);
         }
         let box_id = box_id_of(&spec.namespace, &spec.key);
         let image = self.resolve_disk_image().await?;
-        let sandbox = self.start(&box_id, json!({"diskImage": {"id": image}})).await?;
+        let sandbox = self
+            .start(&box_id, json!({"diskImage": {"id": image}}))
+            .await?;
         // Secrets go in a root-only file, never in the sandbox's readable `environment` or labels.
-        let lines: String = spec.env.iter().map(|(k, v)| format!("{k}={}\n", shell_quote(v))).collect();
-        if let Err(e) = self.client.write_file(&sandbox.id, ENV_FILE, &lines, Some("0600"), true).await {
+        let lines: String = spec
+            .env
+            .iter()
+            .map(|(k, v)| format!("{k}={}\n", shell_quote(v)))
+            .collect();
+        if let Err(e) = self
+            .client
+            .write_file(&sandbox.id, ENV_FILE, &lines, Some("0600"), true)
+            .await
+        {
             self.delete_sandbox(&sandbox.id).await?;
             return Err(e.message);
         }
@@ -441,7 +514,10 @@ impl BoxRuntime for AcaRuntime {
             return Ok(r.into());
         }
         let name = snapshot_name(&p.box_id, (self.now)());
-        let snap = self.wait(self.client.create_snapshot(&p.id, &name)).await.map_err(s)?;
+        let snap = self
+            .wait(self.client.create_snapshot(&p.id, &name))
+            .await
+            .map_err(s)?;
         self.delete_sandbox(&p.id).await?;
         Ok(format_ref("snapshot", &p.box_id, &snap.id))
     }
@@ -453,13 +529,18 @@ impl BoxRuntime for AcaRuntime {
         }
         let snap = self.client.get_snapshot(&p.id).await.map_err(s)?;
         if !Self::snapshot_belongs(&snap, &p.box_id) {
-            return Err(format!("snapshot {} does not belong to box {}", p.id, p.box_id));
+            return Err(format!(
+                "snapshot {} does not belong to box {}",
+                p.id, p.box_id
+            ));
         }
         // A retried resume may have left a sandbox behind; a hibernated box has none.
         for stray in self.sandboxes_of(&p.box_id).await? {
             self.delete_sandbox(&stray.id).await?;
         }
-        let sandbox = self.start(&p.box_id, json!({"snapshot": {"id": p.id}})).await?;
+        let sandbox = self
+            .start(&p.box_id, json!({"snapshot": {"id": p.id}}))
+            .await?;
         // The snapshot is spent once its sandbox runs; the next hibernate makes a new one.
         self.delete_snapshot(&p.id).await?;
         Ok(format_ref("sandbox", &p.box_id, &sandbox.id))

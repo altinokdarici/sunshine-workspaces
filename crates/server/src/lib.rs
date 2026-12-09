@@ -1,0 +1,672 @@
+//! HTTP layer around `ws-core`: routing, request validation and error mapping.
+//! No business logic lives here.
+
+pub mod config;
+pub mod web;
+pub mod zod;
+
+use std::sync::Arc;
+
+use axum::body::{Body, Bytes};
+use axum::extract::{MatchedPath, Path, RawQuery, Request, State};
+use axum::http::{header, HeaderMap, HeaderValue, Method, StatusCode};
+use axum::middleware::{self, Next};
+use axum::response::Response;
+use axum::routing::{get, post};
+use axum::Router;
+use serde::Serialize;
+use serde_json::Value;
+use ws_core::{Core, CoreError, Ctx, ErrorKind};
+use ws_telemetry::Telemetry;
+use zod::{Issues, Query};
+
+#[derive(Clone)]
+pub struct AppState {
+    pub core: Arc<Core>,
+    pub telemetry: Telemetry,
+    pub web: Option<web::Web>,
+}
+
+impl AppState {
+    pub fn new(core: Arc<Core>) -> Self {
+        AppState {
+            core,
+            telemetry: Telemetry::disabled(),
+            web: None,
+        }
+    }
+
+    /// Runs a core call in a `core.<group>.<fn>` span.
+    async fn traced<T>(
+        &self,
+        name: &str,
+        fut: impl std::future::Future<Output = Result<T, CoreError>>,
+    ) -> Result<T, CoreError> {
+        self.telemetry.trace_core(name, fut).await
+    }
+}
+
+// ---- responses --------------------------------------------------------------
+
+pub fn problem(status: u16, title: &str, detail: Option<&str>) -> Response {
+    let mut body = serde_json::Map::new();
+    body.insert("type".into(), "about:blank".into());
+    body.insert("title".into(), title.into());
+    body.insert("status".into(), status.into());
+    if let Some(d) = detail.filter(|d| !d.is_empty()) {
+        body.insert("detail".into(), d.into());
+    }
+    raw(
+        status,
+        "application/problem+json",
+        ws_store::js::stringify(&Value::Object(body)),
+    )
+}
+
+fn raw(status: u16, content_type: &'static str, body: String) -> Response {
+    let mut res = Response::new(Body::from(body));
+    *res.status_mut() = StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+    res.headers_mut()
+        .insert(header::CONTENT_TYPE, HeaderValue::from_static(content_type));
+    res
+}
+
+pub fn json<T: Serialize>(status: u16, value: &T) -> Response {
+    match serde_json::to_value(value) {
+        Ok(v) => raw(status, "application/json", ws_store::js::stringify(&v)),
+        Err(_) => internal_error(),
+    }
+}
+
+fn empty(status: u16) -> Response {
+    let mut res = Response::new(Body::empty());
+    *res.status_mut() = StatusCode::from_u16(status).unwrap();
+    res
+}
+
+pub fn not_found() -> Response {
+    raw(404, "text/plain; charset=UTF-8", "404 Not Found".into())
+}
+
+fn internal_error() -> Response {
+    raw(
+        500,
+        "text/plain; charset=UTF-8",
+        "Internal Server Error".into(),
+    )
+}
+
+pub fn core_error(e: &CoreError) -> Response {
+    let status = match e.kind {
+        ErrorKind::Conflict => 409,
+        ErrorKind::NotFound => 404,
+        ErrorKind::Unauthorized => 401,
+        ErrorKind::Unavailable => 503,
+        ErrorKind::Internal => {
+            ws_telemetry::log(ws_telemetry::Level::Error, &e.message, Default::default());
+            return internal_error();
+        }
+    };
+    problem(status, e.kind.as_str(), Some(&e.message))
+}
+
+fn invalid(detail: &str) -> Response {
+    problem(400, "Invalid", Some(detail))
+}
+
+fn issues(i: Issues) -> Response {
+    invalid(&i.message())
+}
+
+fn reply<T: Serialize>(status: u16, r: Result<T, CoreError>) -> Response {
+    match r {
+        Ok(v) => json(status, &v),
+        Err(e) => core_error(&e),
+    }
+}
+
+pub fn ctx_of(headers: &HeaderMap) -> Ctx {
+    let id = headers
+        .get("x-request-id")
+        .and_then(|v| v.to_str().ok())
+        .map(String::from)
+        .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+    Ctx::new(id)
+}
+
+/// The body as JSON; anything unparseable reads as `{}`.
+fn body_json(body: &Bytes) -> Value {
+    serde_json::from_slice(body).unwrap_or_else(|_| Value::Object(Default::default()))
+}
+
+// ---- public routes (`/api/v1`) ---------------------------------------------
+
+type NsKey = Path<(String, String)>;
+
+async fn list_namespaces(
+    State(s): State<AppState>,
+    h: HeaderMap,
+    RawQuery(q): RawQuery,
+) -> Response {
+    let query = match zod::list_query(&Query::parse(q.as_deref())) {
+        Ok(q) => q,
+        Err(i) => return issues(i),
+    };
+    reply(
+        200,
+        s.traced(
+            "core.namespaces.list",
+            s.core.namespaces.list(&ctx_of(&h), &query),
+        )
+        .await,
+    )
+}
+
+async fn get_namespace(
+    State(s): State<AppState>,
+    h: HeaderMap,
+    Path(ns): Path<String>,
+) -> Response {
+    reply(
+        200,
+        s.traced(
+            "core.namespaces.get",
+            s.core.namespaces.get(&ctx_of(&h), &ns),
+        )
+        .await,
+    )
+}
+
+async fn namespace_metrics(
+    State(s): State<AppState>,
+    h: HeaderMap,
+    Path(ns): Path<String>,
+    RawQuery(q): RawQuery,
+) -> Response {
+    let Some(days) = zod::metrics_days(&Query::parse(q.as_deref())) else {
+        return invalid("days must be 7, 30 or 90");
+    };
+    reply(
+        200,
+        s.traced(
+            "core.metrics.namespace",
+            s.core.metrics.namespace(&ctx_of(&h), &ns, days),
+        )
+        .await,
+    )
+}
+
+async fn create_workspace(
+    State(s): State<AppState>,
+    h: HeaderMap,
+    Path((ns, key)): NsKey,
+    body: Bytes,
+) -> Response {
+    if !zod::is_workspace_key(&key) {
+        return invalid("Invalid workspace key");
+    }
+    let input = match zod::workspace_body(&body_json(&body)) {
+        Ok(b) => b,
+        Err(i) => return issues(i),
+    };
+    reply(
+        201,
+        s.traced(
+            "core.workspaces.create",
+            s.core.workspaces.create(&ctx_of(&h), &ns, &key, input),
+        )
+        .await,
+    )
+}
+
+async fn list_workspaces(
+    State(s): State<AppState>,
+    h: HeaderMap,
+    Path(ns): Path<String>,
+    RawQuery(q): RawQuery,
+) -> Response {
+    let query = match zod::workspace_list_query(&Query::parse(q.as_deref())) {
+        Ok(q) => q,
+        Err(i) => return issues(i),
+    };
+    reply(
+        200,
+        s.traced(
+            "core.workspaces.list",
+            s.core.workspaces.list(&ctx_of(&h), &ns, query),
+        )
+        .await,
+    )
+}
+
+async fn get_workspace(
+    State(s): State<AppState>,
+    h: HeaderMap,
+    Path((ns, key)): NsKey,
+) -> Response {
+    reply(
+        200,
+        s.traced(
+            "core.workspaces.get",
+            s.core.workspaces.get(&ctx_of(&h), &ns, &key),
+        )
+        .await,
+    )
+}
+
+async fn update_workspace(
+    State(s): State<AppState>,
+    h: HeaderMap,
+    Path((ns, key)): NsKey,
+    body: Bytes,
+) -> Response {
+    let input = match zod::workspace_body(&body_json(&body)) {
+        Ok(b) => b,
+        Err(i) => return issues(i),
+    };
+    reply(
+        200,
+        s.traced(
+            "core.workspaces.update",
+            s.core.workspaces.update(&ctx_of(&h), &ns, &key, input),
+        )
+        .await,
+    )
+}
+
+async fn delete_workspace(
+    State(s): State<AppState>,
+    h: HeaderMap,
+    Path((ns, key)): NsKey,
+) -> Response {
+    match s
+        .traced(
+            "core.workspaces.delete",
+            s.core.workspaces.delete(&ctx_of(&h), &ns, &key),
+        )
+        .await
+    {
+        Ok(()) => empty(204),
+        Err(e) => core_error(&e),
+    }
+}
+
+async fn workspace_metrics(
+    State(s): State<AppState>,
+    h: HeaderMap,
+    Path((ns, key)): NsKey,
+) -> Response {
+    reply(
+        200,
+        s.traced(
+            "core.metrics.get",
+            s.core.metrics.get(&ctx_of(&h), &ns, &key),
+        )
+        .await,
+    )
+}
+
+async fn hibernate(State(s): State<AppState>, h: HeaderMap, Path((ns, key)): NsKey) -> Response {
+    reply(
+        202,
+        s.traced(
+            "core.lifecycle.hibernate",
+            s.core.lifecycle.hibernate(&ctx_of(&h), &ns, &key),
+        )
+        .await,
+    )
+}
+
+async fn resume(State(s): State<AppState>, h: HeaderMap, Path((ns, key)): NsKey) -> Response {
+    reply(
+        202,
+        s.traced(
+            "core.lifecycle.resume",
+            s.core.lifecycle.resume(&ctx_of(&h), &ns, &key),
+        )
+        .await,
+    )
+}
+
+async fn send_message(
+    State(s): State<AppState>,
+    h: HeaderMap,
+    Path((ns, key)): NsKey,
+    body: Bytes,
+) -> Response {
+    let text = match zod::send_message(&body_json(&body)) {
+        Ok(t) => t,
+        Err(i) => return issues(i),
+    };
+    reply(
+        201,
+        s.traced(
+            "core.messages.send",
+            s.core.messages.send(&ctx_of(&h), &ns, &key, &text),
+        )
+        .await,
+    )
+}
+
+async fn list_messages(
+    State(s): State<AppState>,
+    h: HeaderMap,
+    Path((ns, key)): NsKey,
+) -> Response {
+    reply(
+        200,
+        s.traced(
+            "core.messages.list",
+            s.core.messages.list(&ctx_of(&h), &ns, &key),
+        )
+        .await,
+    )
+}
+
+async fn session(
+    State(s): State<AppState>,
+    h: HeaderMap,
+    Path((ns, key)): NsKey,
+    RawQuery(q): RawQuery,
+) -> Response {
+    let offset = match zod::session_query(&Query::parse(q.as_deref())) {
+        Ok(o) => o,
+        Err(i) => return issues(i),
+    };
+    reply(
+        200,
+        s.traced(
+            "core.messages.session",
+            s.core.messages.session(&ctx_of(&h), &ns, &key, offset),
+        )
+        .await,
+    )
+}
+
+/// The public API, under `/api/v1`.
+pub fn public_routes() -> Router<AppState> {
+    let ws = "/api/v1/namespaces/{ns}/workspaces/{key}";
+    Router::new()
+        .route("/api/v1/namespaces", get(list_namespaces))
+        .route("/api/v1/namespaces/{ns}", get(get_namespace))
+        .route("/api/v1/namespaces/{ns}/metrics", get(namespace_metrics))
+        .route("/api/v1/namespaces/{ns}/workspaces", get(list_workspaces))
+        .route(
+            ws,
+            post(create_workspace)
+                .get(get_workspace)
+                .put(update_workspace)
+                .delete(delete_workspace),
+        )
+        .route(&format!("{ws}/metrics"), get(workspace_metrics))
+        .route(&format!("{ws}/hibernate"), post(hibernate))
+        .route(&format!("{ws}/resume"), post(resume))
+        .route(
+            &format!("{ws}/messages"),
+            post(send_message).get(list_messages),
+        )
+        .route(&format!("{ws}/session"), get(session))
+}
+
+// ---- internal routes (`/internal/v1`) --------------------------------------
+
+const INTERNAL_PREFIX: &str = "/internal/v1/namespaces/";
+
+/// Checks the box token; every agent host call needs it.
+async fn authorize(s: &AppState, h: &HeaderMap, ns: &str, key: &str) -> Result<(), Response> {
+    let header = h
+        .get(header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    let token = header.strip_prefix("Bearer ");
+    s.traced(
+        "core.messages.authorize",
+        s.core.messages.authorize(&ctx_of(h), ns, key, token),
+    )
+    .await
+    .map_err(|e| core_error(&e))
+}
+
+/// `(ns, key)` when `path` is under `/internal/v1/namespaces/:ns/workspaces/:key/`.
+fn internal_workspace(path: &str) -> Option<(String, String)> {
+    let rest = path.strip_prefix(INTERNAL_PREFIX)?;
+    let mut parts = rest.splitn(4, '/');
+    let ns = parts.next().filter(|s| !s.is_empty())?;
+    (parts.next()? == "workspaces").then_some(())?;
+    let key = parts.next().filter(|s| !s.is_empty())?;
+    parts.next()?;
+    Some((web::decode_param(ns), web::decode_param(key)))
+}
+
+type NsKeyId = Path<(String, String, String)>;
+
+async fn next_message(
+    State(s): State<AppState>,
+    h: HeaderMap,
+    Path((ns, key)): NsKey,
+    RawQuery(q): RawQuery,
+) -> Response {
+    if let Err(r) = authorize(&s, &h, &ns, &key).await {
+        return r;
+    }
+    let wait = match zod::next_message_query(&Query::parse(q.as_deref())) {
+        Ok(w) => w,
+        Err(i) => return issues(i),
+    };
+    let wait_ms = (wait * 1000.0) as u64;
+    match s
+        .traced(
+            "core.messages.next",
+            s.core.messages.next(&ctx_of(&h), &ns, &key, wait_ms),
+        )
+        .await
+    {
+        Ok(Some(m)) => json(200, &m),
+        Ok(None) => empty(204),
+        Err(e) => core_error(&e),
+    }
+}
+
+async fn append_events(
+    State(s): State<AppState>,
+    h: HeaderMap,
+    Path((ns, key)): NsKey,
+    body: Bytes,
+) -> Response {
+    if let Err(r) = authorize(&s, &h, &ns, &key).await {
+        return r;
+    }
+    let lines = match zod::session_events(&body_json(&body)) {
+        Ok(l) => l,
+        Err(i) => return issues(i),
+    };
+    reply(
+        200,
+        s.traced(
+            "core.messages.appendEvents",
+            s.core
+                .messages
+                .append_events(&ctx_of(&h), &ns, &key, &lines),
+        )
+        .await,
+    )
+}
+
+async fn heartbeat(
+    State(s): State<AppState>,
+    h: HeaderMap,
+    Path((ns, key, id)): NsKeyId,
+) -> Response {
+    if let Err(r) = authorize(&s, &h, &ns, &key).await {
+        return r;
+    }
+    match s
+        .traced(
+            "core.messages.heartbeat",
+            s.core.messages.heartbeat(&ctx_of(&h), &ns, &key, &id),
+        )
+        .await
+    {
+        Ok(_) => empty(204),
+        Err(e) => core_error(&e),
+    }
+}
+
+async fn github_token(
+    State(s): State<AppState>,
+    h: HeaderMap,
+    Path((ns, key, id)): NsKeyId,
+) -> Response {
+    if let Err(r) = authorize(&s, &h, &ns, &key).await {
+        return r;
+    }
+    match s
+        .traced(
+            "core.github.token",
+            s.core.github.token(&ctx_of(&h), &ns, &key, &id),
+        )
+        .await
+    {
+        Ok(t) => {
+            let mut res = json(200, &t);
+            res.headers_mut()
+                .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+            res
+        }
+        Err(e) => core_error(&e),
+    }
+}
+
+async fn complete(
+    State(s): State<AppState>,
+    h: HeaderMap,
+    Path((ns, key, id)): NsKeyId,
+    body: Bytes,
+) -> Response {
+    if let Err(r) = authorize(&s, &h, &ns, &key).await {
+        return r;
+    }
+    let result = match zod::message_result(&body_json(&body)) {
+        Ok(r) => r,
+        Err(i) => return issues(i),
+    };
+    reply(
+        200,
+        s.traced(
+            "core.messages.complete",
+            s.core
+                .messages
+                .complete(&ctx_of(&h), &ns, &key, &id, &result),
+        )
+        .await,
+    )
+}
+
+/// The agent host API, under `/internal/v1`.
+pub fn internal_routes() -> Router<AppState> {
+    let ws = "/internal/v1/namespaces/{ns}/workspaces/{key}";
+    Router::new()
+        .route(&format!("{ws}/messages/next"), get(next_message))
+        .route(&format!("{ws}/events"), post(append_events))
+        .route(&format!("{ws}/messages/{{id}}/heartbeat"), post(heartbeat))
+        .route(
+            &format!("{ws}/messages/{{id}}/github-token"),
+            get(github_token),
+        )
+        .route(&format!("{ws}/messages/{{id}}/result"), post(complete))
+}
+
+// ---- assembly ---------------------------------------------------------------
+
+/// Unmatched requests: the box token still guards internal workspace paths,
+/// API paths 404, and everything else is the web UI.
+async fn fallback(
+    State(s): State<AppState>,
+    internal: axum::Extension<Internal>,
+    req: Request,
+) -> Response {
+    let path = req.uri().path().to_string();
+    if internal.0 .0 {
+        if let Some((ns, key)) = internal_workspace(&path) {
+            if let Err(r) = authorize(&s, req.headers(), &ns, &key).await {
+                return r;
+            }
+        }
+    }
+    if path.starts_with("/api/") || path.starts_with("/internal/") {
+        return not_found();
+    }
+    match &s.web {
+        Some(w) => w.serve(req.method(), &path),
+        None => not_found(),
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Internal(bool);
+
+/// Traces `/api/*` and `/internal/*` requests as server spans.
+async fn trace(State(s): State<AppState>, req: Request, next: Next) -> Response {
+    let path = req.uri().path().to_string();
+    if !(path.starts_with("/api/") || path.starts_with("/internal/")) || !s.telemetry.enabled {
+        return next.run(req).await;
+    }
+    let method = req.method().to_string();
+    let route = req
+        .extensions()
+        .get::<MatchedPath>()
+        .map(|m| hono_route(m.as_str()))
+        .unwrap_or_else(|| path.clone());
+    let mut out = None;
+    let slot = &mut out;
+    s.telemetry
+        .trace_request(&method, &path, &route, async move {
+            let res = next.run(req).await;
+            let status = res.status().as_u16();
+            *slot = Some(res);
+            status
+        })
+        .await;
+    out.unwrap_or_else(internal_error)
+}
+
+/// `/a/{b}` as Hono writes routes: `/a/:b`.
+fn hono_route(axum: &str) -> String {
+    let re = regex::Regex::new(r"\{([^}]+)\}").unwrap();
+    re.replace_all(axum, ":$1").into_owned()
+}
+
+/// The public listener: the public API, the internal API when it shares the
+/// listener, and the web UI.
+pub fn build_app(state: AppState, with_internal: bool) -> Router {
+    let mut router = public_routes();
+    if with_internal {
+        router = router.merge(internal_routes());
+    }
+    finish(router, state, with_internal)
+}
+
+/// The internal listener, when boxes reach the service on another address.
+pub fn build_internal_app(mut state: AppState) -> Router {
+    state.web = None;
+    finish(internal_routes(), state, true)
+}
+
+fn finish(router: Router<AppState>, state: AppState, internal: bool) -> Router {
+    router
+        .fallback(fallback)
+        .method_not_allowed_fallback(fallback)
+        .layer(middleware::from_fn_with_state(state.clone(), trace))
+        .layer(axum::Extension(Internal(internal)))
+        .with_state(state)
+}
+
+/// Normalizes a method for the web fallback.
+pub fn is_get(m: &Method) -> bool {
+    m == Method::GET || m == Method::HEAD
+}
+
+#[cfg(test)]
+mod tests;
+
+pub use web::Web;

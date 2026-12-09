@@ -3,7 +3,9 @@
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
-use ws_box::{fake_runtime, BoxCapabilities, BoxError, BoxRef, BoxRuntime, BoxSettings, BoxSpec, FakeRuntime};
+use ws_box::{
+    fake_runtime, BoxCapabilities, BoxError, BoxRef, BoxRuntime, BoxSettings, BoxSpec, FakeRuntime,
+};
 
 use crate::namespaces::NamespaceDef;
 use crate::store::Store;
@@ -11,23 +13,25 @@ use crate::time::ManualClock;
 use crate::types::{LifecycleEvent, Message};
 use crate::{create_core, Core, CoreDeps, Ctx, MessageFinished, Observer, RuntimeFor};
 
-#[path = "tests/workspaces.rs"]
-mod workspaces_tests;
 #[path = "tests/expiry.rs"]
 mod expiry_tests;
+#[path = "tests/github.rs"]
+mod github_tests;
 #[path = "tests/lifecycle.rs"]
 mod lifecycle_tests;
 #[path = "tests/messages.rs"]
 mod messages_tests;
-#[path = "tests/usage.rs"]
-mod usage_tests;
 #[path = "tests/namespace_metrics.rs"]
 mod namespace_metrics_tests;
-#[path = "tests/github.rs"]
-mod github_tests;
+#[path = "tests/usage.rs"]
+mod usage_tests;
+#[path = "tests/workspaces.rs"]
+mod workspaces_tests;
 
 pub fn ctx() -> Ctx {
-    Ctx { request_id: "test".into() }
+    Ctx {
+        request_id: "test".into(),
+    }
 }
 
 pub fn ns(name: &str) -> NamespaceDef {
@@ -42,7 +46,11 @@ pub fn runtime_for(rt: Arc<dyn BoxRuntime>) -> RuntimeFor {
     Arc::new(move |_| Ok(rt.clone()))
 }
 
-pub fn core_with(clock: &ManualClock, namespaces: Vec<NamespaceDef>, rt: Option<Arc<dyn BoxRuntime>>) -> Core {
+pub fn core_with(
+    clock: &ManualClock,
+    namespaces: Vec<NamespaceDef>,
+    rt: Option<Arc<dyn BoxRuntime>>,
+) -> Core {
     create_core(CoreDeps {
         now: clock.clock(),
         namespaces,
@@ -67,7 +75,10 @@ pub struct Flaky {
 
 impl Flaky {
     pub fn new() -> Arc<Self> {
-        Arc::new(Flaky { inner: fake_runtime(), ..Default::default() })
+        Arc::new(Flaky {
+            inner: fake_runtime(),
+            ..Default::default()
+        })
     }
     fn check(&self, name: &str, f: &Mutex<Option<String>>) -> Result<(), BoxError> {
         self.calls.lock().unwrap().push(name.into());
@@ -112,7 +123,11 @@ pub struct Recorder {
 
 impl Observer for Recorder {
     fn message_finished(&self, info: &MessageFinished<'_>) {
-        self.finished.lock().unwrap().push((info.namespace.into(), info.key.into(), info.message.clone()));
+        self.finished.lock().unwrap().push((
+            info.namespace.into(),
+            info.key.into(),
+            info.message.clone(),
+        ));
     }
     fn lifecycle_recorded(&self, _ns: &str, _key: &str, e: &LifecycleEvent) {
         self.events.lock().unwrap().push(e.clone());

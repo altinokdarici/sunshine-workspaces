@@ -62,8 +62,16 @@ pub fn observe(l: &Latency, ms: f64) -> Latency {
     with_percentiles(Latency {
         count: l.count + 1.0,
         sum_ms: round(l.sum_ms + value),
-        min_ms: if l.count != 0.0 { l.min_ms.min(value) } else { value },
-        max_ms: if l.count != 0.0 { l.max_ms.max(value) } else { value },
+        min_ms: if l.count != 0.0 {
+            l.min_ms.min(value)
+        } else {
+            value
+        },
+        max_ms: if l.count != 0.0 {
+            l.max_ms.max(value)
+        } else {
+            value
+        },
         buckets,
         p50_ms: l.p50_ms,
         p95_ms: l.p95_ms,

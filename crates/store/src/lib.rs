@@ -146,7 +146,11 @@ impl Backend for MemoryStore {
             return Ok(());
         };
         let mut inner = self.inner.lock().unwrap();
-        let mut next = inner.partitions.get(&partition).cloned().unwrap_or_default();
+        let mut next = inner
+            .partitions
+            .get(&partition)
+            .cloned()
+            .unwrap_or_default();
         let mut version = inner.version;
         for op in ops {
             match op {

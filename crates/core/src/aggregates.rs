@@ -94,7 +94,9 @@ pub(crate) fn to_json<T: Serialize>(v: &T) -> serde_json::Value {
     serde_json::to_value(v).expect("serializable")
 }
 
-pub(crate) fn from_json<T: for<'de> Deserialize<'de>>(v: serde_json::Value) -> Result<T, StoreError> {
+pub(crate) fn from_json<T: for<'de> Deserialize<'de>>(
+    v: serde_json::Value,
+) -> Result<T, StoreError> {
     serde_json::from_value(v).map_err(|e| StoreError::Other(format!("bad record: {e}")))
 }
 
@@ -106,8 +108,18 @@ fn add_to_day(d: DayBucket, m: &Message) -> DayBucket {
     };
     DayBucket {
         messages: d.messages + 1.0,
-        done: d.done + if m.status == MessageStatus::Done { 1.0 } else { 0.0 },
-        failed: d.failed + if m.status == MessageStatus::Failed { 1.0 } else { 0.0 },
+        done: d.done
+            + if m.status == MessageStatus::Done {
+                1.0
+            } else {
+                0.0
+            },
+        failed: d.failed
+            + if m.status == MessageStatus::Failed {
+                1.0
+            } else {
+                0.0
+            },
         metered: d.metered + if u.is_some() { 1.0 } else { 0.0 },
         nano_aiu: d.nano_aiu + u.map_or(0.0, |u| u.nano_aiu),
         premium_requests: d.premium_requests + u.map_or(0.0, |u| u.premium_requests),
@@ -133,7 +145,12 @@ fn add_to_workspace_day(w: Option<WorkspaceDay>, m: &Message) -> WorkspaceDay {
     let u = m.usage.as_ref();
     WorkspaceDay {
         messages: w.messages + 1.0,
-        failed: w.failed + if m.status == MessageStatus::Failed { 1.0 } else { 0.0 },
+        failed: w.failed
+            + if m.status == MessageStatus::Failed {
+                1.0
+            } else {
+                0.0
+            },
         metered: w.metered + if u.is_some() { 1.0 } else { 0.0 },
         nano_aiu: w.nano_aiu + u.map_or(0.0, |u| u.nano_aiu),
         tokens: w.tokens + u.map_or(0.0, |u| u.tokens.input + u.tokens.output),
@@ -189,7 +206,9 @@ impl Aggregates {
             if self.backend.get(&partition, &marker).await?.is_some() {
                 return Ok(());
             }
-            let day = self.get::<DayBucket>(&partition, &format!("day/{date}")).await?;
+            let day = self
+                .get::<DayBucket>(&partition, &format!("day/{date}"))
+                .await?;
             let wd = self
                 .get::<WorkspaceDay>(&partition, &format!("wd/{date}/{key}"))
                 .await?;
@@ -198,7 +217,12 @@ impl Aggregates {
             let (wd_v, wd_e) = wd.map_or((None, None), |(v, e)| (Some(v), Some(e)));
             let mut ops = vec![
                 Op::put(&partition, &marker, json!(true), None),
-                Op::put(&partition, &format!("day/{date}"), to_json(&add_to_day(day_v, m)), day_e),
+                Op::put(
+                    &partition,
+                    &format!("day/{date}"),
+                    to_json(&add_to_day(day_v, m)),
+                    day_e,
+                ),
                 Op::put(
                     &partition,
                     &format!("wd/{date}/{key}"),
@@ -212,13 +236,21 @@ impl Aggregates {
                 items.push(RecentError {
                     key: key.into(),
                     message_id: m.id.clone(),
-                    at: m.finished_at.clone().unwrap_or_else(|| m.created_at.clone()),
+                    at: m
+                        .finished_at
+                        .clone()
+                        .unwrap_or_else(|| m.created_at.clone()),
                     created_at: m.created_at.clone(),
                     error: slice16(m.error.as_deref().unwrap_or("failed"), 300).to_string(),
                 });
                 items.sort_by(|a, b| locale_cmp(&b.at, &a.at));
                 items.truncate(MAX_ERRORS);
-                ops.push(Op::put(&partition, "errors", to_json(&Errors { items }), etag));
+                ops.push(Op::put(
+                    &partition,
+                    "errors",
+                    to_json(&Errors { items }),
+                    etag,
+                ));
             }
             match self.backend.batch(ops).await {
                 Ok(()) => return Ok(()),
@@ -229,7 +261,12 @@ impl Aggregates {
     }
 
     /// Applies and removes every outbox row of a workspace's message partition.
-    pub async fn drain(&self, namespace: &str, key: &str, partition: &str) -> Result<(), StoreError> {
+    pub async fn drain(
+        &self,
+        namespace: &str,
+        key: &str,
+        partition: &str,
+    ) -> Result<(), StoreError> {
         for row in self.backend.list(partition, OUTBOX_PREFIX).await? {
             let m: Message = from_json(row.value)?;
             self.apply(namespace, key, &m).await?;
@@ -247,7 +284,11 @@ impl Aggregates {
 
     /// Whether the namespace's existing messages were backfilled.
     pub async fn backfilled(&self, namespace: &str) -> Result<bool, StoreError> {
-        Ok(self.backend.get(&metrics_of(namespace), "meta").await?.is_some())
+        Ok(self
+            .backend
+            .get(&metrics_of(namespace), "meta")
+            .await?
+            .is_some())
     }
 
     pub async fn mark_backfilled(&self, namespace: &str, at: &str) -> Result<(), StoreError> {
@@ -267,7 +308,11 @@ impl Aggregates {
     }
 
     /// Day buckets and workspace-days for `dates`, plus the recent errors.
-    pub async fn read(&self, namespace: &str, dates: &[String]) -> Result<AggregateRead, StoreError> {
+    pub async fn read(
+        &self,
+        namespace: &str,
+        dates: &[String],
+    ) -> Result<AggregateRead, StoreError> {
         let partition = metrics_of(namespace);
         let mut days = vec![];
         for date in dates {

@@ -1,1 +1,306 @@
-fn main() {}
+//! The Workspaces service. The only place that reads config and env and wires dependencies.
+
+use std::collections::{BTreeMap, HashMap};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use serde_json::{json, Map, Value};
+use ws_box::{fake_runtime, BoxRuntime, BoxSettings};
+use ws_box_aca::{check_service_url, create_aca_runtime_from_settings, AcaBoxSettings};
+use ws_box_docker::{
+    create_docker_runtime, DockerBoxSettings, DockerRuntimeOptions, DEFAULT_SOCKET_PATH,
+};
+use ws_core::{
+    create_core, start_expiry_loop, start_reaper_loop, Core, CoreDeps, Ctx, NamespaceDef,
+    RuntimeFor, Store,
+};
+use ws_server::config::{no_secrets, parse_config, SecretRef};
+use ws_server::{build_app, build_internal_app, AppState, Web};
+use ws_store::Backend;
+use ws_telemetry::{log, start_telemetry, Level, Telemetry, TelemetryOptions};
+
+fn env(name: &str) -> Option<String> {
+    std::env::var(name).ok()
+}
+
+/// `Number(process.env.X ?? default)`, as the TypeScript service read numbers.
+fn env_num(name: &str, default: f64) -> f64 {
+    env(name).map_or(default, |v| ws_server::zod::js_number(&v))
+}
+
+fn info(msg: &str) {
+    log(Level::Info, msg, Map::new());
+}
+
+fn fail(msg: &str) -> ! {
+    log(Level::Error, msg, Map::new());
+    std::process::exit(1);
+}
+
+fn read_secret(r: &SecretRef) -> Result<String, String> {
+    match r {
+        SecretRef::File(path) => std::fs::read_to_string(path).map_err(|e| e.to_string()),
+        SecretRef::Env(name) => match env(name).filter(|v| !v.is_empty()) {
+            // Env vars often carry PEMs with literal "\n".
+            Some(v) => Ok(v.replace("\\n", "\n")),
+            None => Err(format!("{name} is not set")),
+        },
+    }
+}
+
+fn load_namespaces() -> Result<Vec<NamespaceDef>, String> {
+    let path = env("WORKSPACES_CONFIG").unwrap_or_else(|| "./workspaces.config.json".into());
+    if !Path::new(&path).exists() {
+        info(&format!(
+            "no config at {path}; using a single 'default' namespace"
+        ));
+        let box_settings = if env("WORKSPACES_BOX").as_deref() == Some("fake") {
+            json!({ "type": "fake" })
+        } else {
+            json!({ "type": "docker", "image": "workspaces/default:dev" })
+        };
+        return parse_config(
+            &json!({ "namespaces": { "default": { "box": box_settings } } }),
+            &no_secrets,
+        );
+    }
+    let raw: Value = std::fs::read_to_string(&path)
+        .map_err(|e| e.to_string())
+        .and_then(|s| serde_json::from_str(&s).map_err(|e| e.to_string()))
+        .map_err(|e| format!("Could not read workspaces config {path}: {e}"))?;
+    parse_config(&raw, &read_secret)
+}
+
+/// One runtime per box type (and Docker socket or sandbox group), shared by every namespace using it.
+fn runtimes() -> RuntimeFor {
+    let cache: Mutex<HashMap<String, Arc<dyn BoxRuntime>>> = Mutex::new(HashMap::new());
+    Arc::new(move |b: &BoxSettings| {
+        let value = serde_json::to_value(b).map_err(|e| e.to_string())?;
+        let mut cache = cache.lock().unwrap();
+        if b.kind == "aca-sandbox" {
+            let settings = AcaBoxSettings::parse(&value)?;
+            let id = serde_json::to_string(&settings).map_err(|e| e.to_string())?;
+            let rt = cache
+                .entry(id)
+                .or_insert_with(|| Arc::new(create_aca_runtime_from_settings(settings)));
+            return Ok(rt.clone());
+        }
+        let docker = if b.kind == "docker" {
+            Some(DockerBoxSettings::parse(&value)?)
+        } else {
+            None
+        };
+        let socket_path = docker
+            .as_ref()
+            .and_then(|d| d.socket_path.clone())
+            .unwrap_or_else(|| DEFAULT_SOCKET_PATH.into());
+        let network = docker.and_then(|d| d.network);
+        let id = format!(
+            "{}:{socket_path}:{}",
+            b.kind,
+            network.as_deref().unwrap_or("")
+        );
+        if let Some(rt) = cache.get(&id) {
+            return Ok(rt.clone());
+        }
+        let rt: Arc<dyn BoxRuntime> = match b.kind.as_str() {
+            "docker" => Arc::new(create_docker_runtime(DockerRuntimeOptions {
+                socket_path: Some(socket_path),
+                network,
+            })),
+            "fake" => Arc::new(fake_runtime()),
+            other => return Err(format!("Unknown box type '{other}'")),
+        };
+        cache.insert(id, rt.clone());
+        Ok(rt)
+    })
+}
+
+fn open_backend() -> Result<Arc<dyn Backend>, String> {
+    let kind = env("WORKSPACES_STORE").unwrap_or_else(|| "sqlite".into());
+    match kind.as_str() {
+        "memory" => Ok(Arc::new(ws_store::memory_store())),
+        "sqlite" => {
+            let path = env("WORKSPACES_DB_PATH").unwrap_or_else(|| "./data/workspaces.db".into());
+            if path != ":memory:" {
+                if let Some(dir) = Path::new(&path)
+                    .parent()
+                    .filter(|d| !d.as_os_str().is_empty())
+                {
+                    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+                }
+            }
+            Ok(Arc::new(
+                ws_store_sqlite::sqlite_store(&path).map_err(|e| e.to_string())?,
+            ))
+        }
+        other => Err(format!("Unknown WORKSPACES_STORE '{other}'")),
+    }
+}
+
+fn web() -> Web {
+    match env("WORKSPACES_WEB_ROOT") {
+        Some(root) => Web::Dir(PathBuf::from(root)),
+        None => Web::Embedded,
+    }
+}
+
+async fn bind(host: &str, port: u16) -> tokio::net::TcpListener {
+    match tokio::net::TcpListener::bind((host, port)).await {
+        Ok(l) => l,
+        Err(e) => fail(&format!("could not listen on {host}:{port}: {e}")),
+    }
+}
+
+async fn shutdown_signal() {
+    let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+        .expect("SIGTERM handler");
+    tokio::select! {
+        _ = term.recv() => {},
+        _ = tokio::signal::ctrl_c() => {},
+    }
+}
+
+#[tokio::main]
+async fn main() {
+    // Off unless an OTLP endpoint is set; then exports traces and metrics over OTLP/HTTP.
+    let telemetry = start_telemetry(TelemetryOptions {
+        endpoint: env("OTEL_EXPORTER_OTLP_ENDPOINT"),
+        service_name: Some(env("OTEL_SERVICE_NAME").unwrap_or_else(|| "workspaces".into())),
+        service_version: Some(env!("CARGO_PKG_VERSION").into()),
+    })
+    .unwrap_or_else(|e| {
+        log(Level::Warn, &format!("telemetry disabled: {e}"), Map::new());
+        Telemetry::disabled()
+    });
+
+    let port = env_num("WORKSPACES_PORT", 8080.0) as u16;
+    let hostname = env("WORKSPACES_HOST").unwrap_or_else(|| "127.0.0.1".into());
+    // Boxes call the internal API. Without WORKSPACES_INTERNAL_HOST it shares the public listener;
+    // set it (e.g. to the docker0 address 172.17.0.1) when the public host isn't reachable from boxes.
+    let internal_host = env("WORKSPACES_INTERNAL_HOST");
+    let default_internal = if internal_host.is_some() {
+        port as f64 + 1.0
+    } else {
+        port as f64
+    };
+    let internal_port = env_num("WORKSPACES_INTERNAL_PORT", default_internal) as u16;
+    let internal_url = env("WORKSPACES_INTERNAL_URL")
+        .unwrap_or_else(|| format!("http://host.docker.internal:{internal_port}"));
+
+    let mut box_env = BTreeMap::from([("WORKSPACES_URL".to_string(), internal_url.clone())]);
+    // Temporary: the box's Copilot CLI auth comes straight from the server env.
+    for name in ["COPILOT_GITHUB_TOKEN", "WORKSPACES_AGENT_CMD"] {
+        if let Some(v) = env(name).filter(|v| !v.is_empty()) {
+            box_env.insert(name.into(), v);
+        }
+    }
+
+    let namespaces = load_namespaces().unwrap_or_else(|e| fail(&e));
+    if namespaces
+        .iter()
+        .any(|n| n.box_settings.kind == "aca-sandbox")
+    {
+        if let Some(e) = check_service_url(&internal_url) {
+            fail(&format!(
+                "{e}; set WORKSPACES_INTERNAL_URL to the service's public https URL"
+            ));
+        }
+    }
+
+    let backend = open_backend().unwrap_or_else(|e| fail(&e));
+    let core: Arc<Core> = Arc::new(create_core(CoreDeps {
+        store: Store::new(backend),
+        namespaces,
+        runtime_for: Some(runtimes()),
+        box_env,
+        lost_after_ms: Some(env_num("WORKSPACES_LOST_AFTER_MS", 120_000.0) as i64),
+        observer: telemetry.observer(),
+        ..Default::default()
+    }));
+
+    let backfill = Ctx::new("backfill");
+    // Counts messages stored before namespace totals existed; a no-op once done.
+    if let Err(e) = core.metrics.backfill(&backfill).await {
+        fail(&e.message);
+    }
+    // Indexes workspaces stored before the expiry index existed; a no-op once done.
+    if let Err(e) = core.workspaces.backfill_expiry(&backfill).await {
+        fail(&e.message);
+    }
+
+    let line: ws_core::reaper::Log = Arc::new(|l: String| info(&l));
+    // Sweeps once now (e.g. messages lost while the service was down), then on an interval.
+    let reaper = start_reaper_loop(
+        core.reaper.clone(),
+        Duration::from_millis(env_num("WORKSPACES_REAPER_INTERVAL_MS", 30_000.0) as u64),
+        Some(line.clone()),
+    );
+    // Deletes workspaces past their expiresAt, once now and then on an interval.
+    let expiry = start_expiry_loop(
+        core.workspaces.clone(),
+        Duration::from_millis(env_num("WORKSPACES_SWEEP_INTERVAL_MS", 60_000.0) as u64),
+        Some(line),
+    );
+
+    let state = AppState {
+        core: core.clone(),
+        telemetry: telemetry.clone(),
+        web: Some(web()),
+    };
+    let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
+    let serve = |l: tokio::net::TcpListener, app: axum::Router| {
+        let mut rx = stop_rx.clone();
+        tokio::spawn(async move {
+            let _ = axum::serve(l, app)
+                .with_graceful_shutdown(async move {
+                    let _ = rx.wait_for(|s| *s).await;
+                })
+                .await;
+        })
+    };
+
+    let public = bind(&hostname, port).await;
+    let addr = public.local_addr().unwrap();
+    let mut attrs = Map::new();
+    attrs.insert("otel".into(), telemetry.enabled.into());
+    log(
+        Level::Info,
+        &format!(
+            "workspaces listening on http://{}:{}",
+            addr.ip(),
+            addr.port()
+        ),
+        attrs,
+    );
+    let mut servers = vec![serve(
+        public,
+        build_app(state.clone(), internal_host.is_none()),
+    )];
+    if let Some(host) = internal_host {
+        let l = bind(&host, internal_port).await;
+        let a = l.local_addr().unwrap();
+        info(&format!(
+            "internal API listening on http://{}:{}",
+            a.ip(),
+            a.port()
+        ));
+        servers.push(serve(l, build_internal_app(state.clone())));
+    }
+    info(&format!("boxes reach the internal API at {internal_url}"));
+
+    shutdown_signal().await;
+    tokio::join!(reaper.stop(), expiry.stop());
+    let t = telemetry.clone();
+    let _ = tokio::task::spawn_blocking(move || t.shutdown()).await;
+    let _ = stop_tx.send(true);
+    // Long polls hold connections for up to 30s; give in-flight requests a moment, not more.
+    let _ = tokio::time::timeout(Duration::from_secs(1), async {
+        for s in servers {
+            let _ = s.await;
+        }
+    })
+    .await;
+    std::process::exit(0);
+}

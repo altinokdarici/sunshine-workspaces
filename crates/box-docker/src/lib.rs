@@ -35,7 +35,11 @@ impl DockerBoxSettings {
         if s.kind != "docker" {
             return Err("type must be \"docker\"".into());
         }
-        for (name, val) in [("image", Some(&s.image)), ("socketPath", s.socket_path.as_ref()), ("network", s.network.as_ref())] {
+        for (name, val) in [
+            ("image", Some(&s.image)),
+            ("socketPath", s.socket_path.as_ref()),
+            ("network", s.network.as_ref()),
+        ] {
             if val.is_some_and(|v| v.is_empty()) {
                 return Err(format!("{name} must not be empty"));
             }
@@ -57,7 +61,9 @@ pub struct DockerRuntime {
 
 pub fn create_docker_runtime(opts: DockerRuntimeOptions) -> DockerRuntime {
     DockerRuntime {
-        socket_path: opts.socket_path.unwrap_or_else(|| DEFAULT_SOCKET_PATH.into()),
+        socket_path: opts
+            .socket_path
+            .unwrap_or_else(|| DEFAULT_SOCKET_PATH.into()),
         network: opts.network,
     }
 }
@@ -86,7 +92,12 @@ struct Inspected {
 }
 
 impl DockerRuntime {
-    async fn call(&self, method: &str, path: &str, body: Option<&Value>) -> Result<Response, BoxError> {
+    async fn call(
+        &self,
+        method: &str,
+        path: &str,
+        body: Option<&Value>,
+    ) -> Result<Response, BoxError> {
         let stream = UnixStream::connect(&self.socket_path)
             .await
             .map_err(|e| format!("connect {}: {e}", self.socket_path))?;
@@ -94,41 +105,72 @@ impl DockerRuntime {
             .await
             .map_err(|e| e.to_string())?;
         tokio::spawn(conn);
-        let mut req = hyper::Request::builder().method(method).uri(path).header("host", "docker");
+        let mut req = hyper::Request::builder()
+            .method(method)
+            .uri(path)
+            .header("host", "docker");
         let payload = match body {
             Some(b) => {
                 let p = serde_json::to_vec(b).map_err(|e| e.to_string())?;
-                req = req.header("content-type", "application/json").header("content-length", p.len());
+                req = req
+                    .header("content-type", "application/json")
+                    .header("content-length", p.len());
                 p
             }
             None => Vec::new(),
         };
-        let req = req.body(Full::new(Bytes::from(payload))).map_err(|e| e.to_string())?;
+        let req = req
+            .body(Full::new(Bytes::from(payload)))
+            .map_err(|e| e.to_string())?;
         let res = sender.send_request(req).await.map_err(|e| e.to_string())?;
         let status = res.status().as_u16();
-        let body = res.into_body().collect().await.map_err(|e| e.to_string())?.to_bytes().to_vec();
+        let body = res
+            .into_body()
+            .collect()
+            .await
+            .map_err(|e| e.to_string())?
+            .to_bytes()
+            .to_vec();
         Ok(Response { status, body })
     }
 
-    async fn json(&self, method: &str, path: &str, body: Option<&Value>, allow404: bool) -> Result<Option<Value>, BoxError> {
+    async fn json(
+        &self,
+        method: &str,
+        path: &str,
+        body: Option<&Value>,
+        allow404: bool,
+    ) -> Result<Option<Value>, BoxError> {
         let res = self.call(method, path, body).await?;
         if res.status == 404 && allow404 {
             return Ok(None);
         }
         if res.status >= 400 {
-            return Err(format!("docker {method} {path}: {} {}", res.status, String::from_utf8_lossy(&res.body)));
+            return Err(format!(
+                "docker {method} {path}: {} {}",
+                res.status,
+                String::from_utf8_lossy(&res.body)
+            ));
         }
         if res.body.is_empty() {
             return Ok(None);
         }
-        serde_json::from_slice(&res.body).map(Some).map_err(|e| e.to_string())
+        serde_json::from_slice(&res.body)
+            .map(Some)
+            .map_err(|e| e.to_string())
     }
 
     async fn inspect(&self, path: String) -> Result<Option<Inspected>, BoxError> {
-        Ok(self.json("GET", &path, None, true).await?.map(|v| Inspected {
-            id: v["Id"].as_str().unwrap_or_default().to_string(),
-            labels: v["Config"]["Labels"].as_object().cloned().unwrap_or_default(),
-        }))
+        Ok(self
+            .json("GET", &path, None, true)
+            .await?
+            .map(|v| Inspected {
+                id: v["Id"].as_str().unwrap_or_default().to_string(),
+                labels: v["Config"]["Labels"]
+                    .as_object()
+                    .cloned()
+                    .unwrap_or_default(),
+            }))
     }
 
     async fn inspect_container(&self, id: &str) -> Result<Option<Inspected>, BoxError> {
@@ -136,7 +178,10 @@ impl DockerRuntime {
     }
 
     async fn inspect_image(&self, name: &str) -> Result<bool, BoxError> {
-        Ok(self.json("GET", &format!("/images/{}/json", enc(name)), None, true).await?.is_some())
+        Ok(self
+            .json("GET", &format!("/images/{}/json", enc(name)), None, true)
+            .await?
+            .is_some())
     }
 
     async fn remove_container(&self, id: &str) -> Result<(), BoxError> {
@@ -146,8 +191,13 @@ impl DockerRuntime {
         if !is_managed(&info.labels) {
             return Err(format!("refusing to remove unmanaged container {id}"));
         }
-        self.json("DELETE", &format!("/containers/{}?force=true&v=true", enc(&info.id)), None, true)
-            .await?;
+        self.json(
+            "DELETE",
+            &format!("/containers/{}?force=true&v=true", enc(&info.id)),
+            None,
+            true,
+        )
+        .await?;
         Ok(())
     }
 
@@ -155,29 +205,51 @@ impl DockerRuntime {
         if self.inspect_image(image).await? {
             return Ok(());
         }
-        let res = self.call("POST", &format!("/images/create?fromImage={}", enc(image)), None).await?;
+        let res = self
+            .call(
+                "POST",
+                &format!("/images/create?fromImage={}", enc(image)),
+                None,
+            )
+            .await?;
         if res.status >= 400 || !self.inspect_image(image).await? {
-            return Err(format!("pull {image} failed: {} {}", res.status, String::from_utf8_lossy(&res.body)));
+            return Err(format!(
+                "pull {image} failed: {} {}",
+                res.status,
+                String::from_utf8_lossy(&res.body)
+            ));
         }
         Ok(())
     }
 
-    async fn run(&self, image: &str, env: Vec<String>, mut labels: Map<String, Value>) -> Result<BoxRef, BoxError> {
+    async fn run(
+        &self,
+        image: &str,
+        env: Vec<String>,
+        mut labels: Map<String, Value>,
+    ) -> Result<BoxRef, BoxError> {
         let host_config = match self.network.as_deref() {
             Some("host") => json!({"NetworkMode": "host"}),
-            Some(n) => json!({"NetworkMode": n, "ExtraHosts": ["host.docker.internal:host-gateway"]}),
+            Some(n) => {
+                json!({"NetworkMode": n, "ExtraHosts": ["host.docker.internal:host-gateway"]})
+            }
             None => json!({"ExtraHosts": ["host.docker.internal:host-gateway"]}),
         };
         labels.insert(MANAGED.into(), "true".into());
         // The image's own command runs; an open stdin keeps shell-only images (e.g. alpine) alive.
         let body = json!({"Image": image, "OpenStdin": true, "Env": env, "HostConfig": host_config, "Labels": labels});
-        let created = self.json("POST", "/containers/create", Some(&body), false).await?;
+        let created = self
+            .json("POST", "/containers/create", Some(&body), false)
+            .await?;
         let id = created
             .as_ref()
             .and_then(|c| c["Id"].as_str())
             .ok_or("container create returned no id")?
             .to_string();
-        if let Err(e) = self.json("POST", &format!("/containers/{id}/start"), None, false).await {
+        if let Err(e) = self
+            .json("POST", &format!("/containers/{id}/start"), None, false)
+            .await
+        {
             let _ = self.remove_container(&id).await;
             return Err(e);
         }
@@ -192,7 +264,9 @@ fn is_managed(labels: &Map<String, Value>) -> bool {
 #[async_trait]
 impl BoxRuntime for DockerRuntime {
     fn capabilities(&self) -> BoxCapabilities {
-        BoxCapabilities { snapshot: Snapshot::Disk }
+        BoxCapabilities {
+            snapshot: Snapshot::Disk,
+        }
     }
 
     async fn create(&self, spec: BoxSpec) -> Result<BoxRef, BoxError> {
@@ -210,12 +284,21 @@ impl BoxRuntime for DockerRuntime {
     }
 
     async fn hibernate(&self, r: &str) -> Result<BoxRef, BoxError> {
-        let info = self.inspect_container(r).await?.ok_or_else(|| format!("no container {r}"))?;
+        let info = self
+            .inspect_container(r)
+            .await?
+            .ok_or_else(|| format!("no container {r}"))?;
         if !is_managed(&info.labels) {
             return Err(format!("refusing to hibernate unmanaged container {r}"));
         }
         // Stopping lets the agent host and its agent flush and exit; the container and its filesystem stay.
-        self.json("POST", &format!("/containers/{}/stop?t=10", enc(&info.id)), None, false).await?;
+        self.json(
+            "POST",
+            &format!("/containers/{}/stop?t=10", enc(&info.id)),
+            None,
+            false,
+        )
+        .await?;
         Ok(info.id)
     }
 
@@ -225,7 +308,13 @@ impl BoxRuntime for DockerRuntime {
             _ => return Err(format!("no container {r}")),
         };
         // Reruns the image's command, i.e. the agent host. 304 (already running) is fine.
-        self.json("POST", &format!("/containers/{}/start", enc(&info.id)), None, false).await?;
+        self.json(
+            "POST",
+            &format!("/containers/{}/start", enc(&info.id)),
+            None,
+            false,
+        )
+        .await?;
         Ok(info.id)
     }
 }
@@ -253,12 +342,24 @@ mod tests {
 
     async fn exec(rt: &DockerRuntime, id: &str, cmd: &[&str]) -> String {
         let r = rt
-            .json("POST", &format!("/containers/{id}/exec"), Some(&json!({"Cmd": cmd, "AttachStdout": true})), false)
+            .json(
+                "POST",
+                &format!("/containers/{id}/exec"),
+                Some(&json!({"Cmd": cmd, "AttachStdout": true})),
+                false,
+            )
             .await
             .unwrap()
             .unwrap();
         let exec_id = r["Id"].as_str().unwrap().to_string();
-        let res = rt.call("POST", &format!("/exec/{exec_id}/start"), Some(&json!({"Detach": false}))).await.unwrap();
+        let res = rt
+            .call(
+                "POST",
+                &format!("/exec/{exec_id}/start"),
+                Some(&json!({"Detach": false})),
+            )
+            .await
+            .unwrap();
         // Strip docker's multiplexed stream headers (8 bytes per frame).
         let mut out = Vec::new();
         let mut b = &res.body[..];

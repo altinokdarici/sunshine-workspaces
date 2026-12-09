@@ -109,7 +109,10 @@ fn capped<T: Named>(items: Vec<T>, max: usize, order: impl Fn(&T, &T) -> Orderin
             }
         }
     }
-    let mut sorted: Vec<T> = names.into_iter().map(|n| by_name.remove(&n).unwrap()).collect();
+    let mut sorted: Vec<T> = names
+        .into_iter()
+        .map(|n| by_name.remove(&n).unwrap())
+        .collect();
     sorted.sort_by(&order);
     if sorted.len() <= max {
         return sorted;
