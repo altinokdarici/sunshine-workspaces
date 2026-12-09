@@ -29,14 +29,20 @@ pub struct AcaBoxSettings {
     pub resource_group: String,
     /// Azure region of the sandbox group, e.g. "westus2".
     pub region: String,
+    /// The one sandbox group this namespace's boxes run in (1:1; created outside the service).
     pub sandbox_group: String,
     #[serde(default = "default_cpu")]
     pub cpu: String,
     #[serde(default = "default_memory")]
     pub memory: String,
-    /// Managed identity client id; without it a default credential chain is used (e.g. `az login`).
+    /// The service's own managed identity client id, for calling the data plane; without it a
+    /// default credential chain is used (e.g. `az login`). Not given to boxes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub client_id: Option<String>,
+    /// Client id of a user-assigned managed identity attached to the sandbox group, given to
+    /// boxes as `AZURE_CLIENT_ID` so `az login --identity` and Azure SDKs pick it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub managed_identity_client_id: Option<String>,
     /// The box's main process, run after its env file is sourced. Defaults to the default image's CMD.
     #[serde(default = "default_command")]
     pub command: Vec<String>,
@@ -93,6 +99,9 @@ impl AcaBoxSettings {
         }
         if s.client_id.as_deref() == Some("") {
             return Err("clientId: must not be empty".into());
+        }
+        if s.managed_identity_client_id.as_deref() == Some("") {
+            return Err("managedIdentityClientId: must not be empty".into());
         }
         if s.command.is_empty() || s.command.iter().any(String::is_empty) {
             return Err("command: must be a non-empty list of non-empty strings".into());
@@ -513,8 +522,11 @@ impl BoxRuntime for AcaRuntime {
             .start(&box_id, json!({"diskImage": {"id": image}}))
             .await?;
         // Secrets go in a root-only file, never in the sandbox's readable `environment` or labels.
-        let lines: String = spec
-            .env
+        let mut env = spec.env;
+        if let Some(id) = &self.settings.managed_identity_client_id {
+            env.insert("AZURE_CLIENT_ID".into(), id.clone());
+        }
+        let lines: String = env
             .iter()
             .map(|(k, v)| format!("{k}={}\n", shell_quote(v)))
             .collect();

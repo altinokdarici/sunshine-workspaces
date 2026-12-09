@@ -25,7 +25,8 @@ Exports `AcaBoxSettings` and its parser for namespace config:
   "sandboxGroup": "workspaces-boxes",
   "cpu": "1",
   "memory": "2Gi",
-  "clientId": "<managed identity client id, optional>",
+  "clientId": "<service's managed identity client id, optional>",
+  "managedIdentityClientId": "<box managed identity client id, optional>",
   "command": [
     "/opt/workspaces/agent-host"
   ],
@@ -33,6 +34,9 @@ Exports `AcaBoxSettings` and its parser for namespace config:
 }
 ```
 
+- `sandboxGroup`: the one sandbox group this namespace's boxes run in. Namespaces and sandbox groups map 1:1: give each namespace its own group, and don't share a group between namespaces (see Isolation below).
+- `clientId`: the **service's** identity for calling the data plane. Never given to boxes.
+- `managedIdentityClientId`: client id of a user-assigned managed identity attached to the sandbox group. When set, it is written to the box env file as `AZURE_CLIENT_ID` at create, so `az login --identity` and Azure SDKs (`DefaultAzureCredential`) in the box pick that identity. When unset, nothing is passed: a group with a single identity works with plain `az login --identity`, and a group with none has no Azure identity.
 - `image`: a disk image id in the group, or the `registry/repo@sha256:…` it was imported from (resolved once by listing the group's disk images for a `Ready` one).
 - `cpu`/`memory`: only `0.5`/`1Gi`, `1`/`2Gi` (default) and `2`/`4Gi`.
 
@@ -40,11 +44,18 @@ Also exports `check_service_url(url)`: boxes pull work from the service, so thei
 
 ## Setup
 
-1. Register the preview resource provider and create a sandbox group (CLI or bicep, resource type `Microsoft.App/sandboxGroups`, preview), e.g. with the Azure CLI or a bicep template.
+The service never creates sandbox groups, identities or role assignments; create them yourself (portal, CLI or Bicep).
+
+1. Register the preview resource provider and create **one sandbox group per namespace** (resource type `Microsoft.App/sandboxGroups`, preview), e.g. with the Azure CLI or a Bicep template.
+   - Optional, for boxes that need Azure access (e.g. `az login --identity` to read a private npm feed): create a user-assigned managed identity for the namespace, attach it to that sandbox group, grant it only the roles the namespace's boxes need, and set its client id as `managedIdentityClientId`.
 2. Grant the service's identity (managed identity, or your user for local runs) **Container Apps SandboxGroup Data Owner** on the resource group or group.
 3. Build the box image for `linux/amd64` (e.g. `images/default`), push it to a registry, and import it into the group as a disk image (from `<registry>/<repo>@sha256:…` with registry credentials, about 90 s). Disk images belong to one group, so import per group. Groups may not pull from ACR with a managed identity; a short-lived, read-only, repository-scoped ACR token works. Wait for status `Ready`.
 4. Expose the service on a public https URL and set `WORKSPACES_INTERNAL_URL` to it. Sandbox egress goes through a platform proxy with its own CA, so tools in the image that bundle their own CA store must use the system one.
-5. Add a namespace with `"box": { "type": "aca-sandbox", … }`.
+5. Add a namespace with `"box": { "type": "aca-sandbox", "sandboxGroup": "<its group>", … }`.
+
+## Isolation
+
+Every box in a sandbox group can get tokens for every identity attached to the group, and the agent in a box runs arbitrary code. So the group is the identity boundary: one group per namespace, and attach only identities (with only the roles) that every workspace in that namespace may use. Boxes of different namespaces must not share a group.
 
 ## Limits and gotchas
 
@@ -54,8 +65,8 @@ Also exports `check_service_url(url)`: boxes pull work from the service, so thei
 - Volumes are not used: a snapshot pins a mounted volume.
 - A memory snapshot keeps the box's in-memory secrets (env) as well as its disk. The agent host deletes the env file once loaded and wipes GitHub credentials after each turn, and the service rotates the box token on every resume (see `docs/design/workspaces-internal.md`), so a snapshot's token is useless once the host has exchanged it.
 - Sandbox egress goes through a TLS-inspecting proxy: the agent host trusts the system CA store and `images/default` points Node, OpenSSL and Python tools at it.
-- Not live-tested yet; unit tests run against a fake `AcaClient` passed to `AcaRuntime::new`.
+- Not live-tested yet (including whether the managed identity endpoint is reachable from sandboxes, and `az login --identity` in a box); unit tests run against a fake `AcaClient` passed to `AcaRuntime::new`.
 
 ## Boundaries
 
-Only touches sandboxes labelled `project=workspaces` and `workspaces-box=<box id>`, and snapshots named after the box id; ownership is checked before any delete. Never creates sandbox groups, disk images or role assignments. No reading config or env; settings are passed in.
+Only touches sandboxes labelled `project=workspaces` and `workspaces-box=<box id>`, and snapshots named after the box id; ownership is checked before any delete. Never creates sandbox groups, managed identities, disk images or role assignments. No reading config or env; settings are passed in.
