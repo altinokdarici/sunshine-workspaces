@@ -267,3 +267,75 @@ async fn retries_stuck_transition() {
     e.core.lifecycle.settle().await;
     assert_eq!(e.state().await, WorkspaceState::Hibernated);
 }
+
+fn box_token(e: &Env) -> String {
+    let boxes = e.rt.inner.boxes();
+    boxes.values().next().unwrap().spec.env["WORKSPACES_TOKEN"].clone()
+}
+
+async fn cycle(e: &Env) {
+    e.core.lifecycle.hibernate(&ctx(), "n", "w").await.unwrap();
+    e.core.lifecycle.settle().await;
+    e.core.lifecycle.resume(&ctx(), "n", "w").await.unwrap();
+    e.core.lifecycle.settle().await;
+    assert_eq!(e.state().await, WorkspaceState::Ready);
+}
+
+#[tokio::test]
+async fn rotates_the_box_token_on_memory_resume() {
+    let e = setup_with(None, Snapshot::Memory).await;
+    let old = box_token(&e);
+    let m = &e.core.messages;
+    m.authorize(&ctx(), "n", "w", Some(&old)).await.unwrap();
+    cycle(&e).await;
+    // The snapshot's token no longer authorizes; it can be exchanged once the host asks.
+    let denied = m.authorize(&ctx(), "n", "w", Some(&old)).await;
+    assert_eq!(denied.unwrap_err().kind, ErrorKind::Unauthorized);
+    let fresh = m.rotate_token(&ctx(), "n", "w", Some(&old)).await.unwrap();
+    assert_ne!(fresh, old);
+    m.authorize(&ctx(), "n", "w", Some(&fresh)).await.unwrap();
+    // Once the new token is used, the captured one is useless.
+    let again = m.rotate_token(&ctx(), "n", "w", Some(&old)).await;
+    assert_eq!(again.unwrap_err().kind, ErrorKind::Unauthorized);
+    let stale = m.rotate_token(&ctx(), "n", "w", Some(&fresh)).await;
+    assert_eq!(stale.unwrap_err().kind, ErrorKind::Unauthorized);
+    // The next resume rotates the current token.
+    cycle(&e).await;
+    let next = m
+        .rotate_token(&ctx(), "n", "w", Some(&fresh))
+        .await
+        .unwrap();
+    m.authorize(&ctx(), "n", "w", Some(&next)).await.unwrap();
+}
+
+#[tokio::test]
+async fn keeps_the_box_token_on_disk_resume() {
+    let e = setup().await;
+    let token = box_token(&e);
+    cycle(&e).await;
+    let m = &e.core.messages;
+    m.authorize(&ctx(), "n", "w", Some(&token)).await.unwrap();
+    let r = m.rotate_token(&ctx(), "n", "w", Some(&token)).await;
+    assert_eq!(r.unwrap_err().kind, ErrorKind::Unauthorized);
+}
+
+#[tokio::test]
+async fn a_hibernate_hold_prevents_the_snapshot() {
+    let e = setup_with(Some(Some("PT10M")), Snapshot::Memory).await;
+    let m = &e.core.messages;
+    m.hold_hibernate(&ctx(), "n", "w", Some("credentials not wiped".into()))
+        .await
+        .unwrap();
+    let r = e.core.lifecycle.hibernate(&ctx(), "n", "w").await;
+    assert!(r.unwrap_err().message.contains("credentials not wiped"));
+    e.clock.advance(11 * 60_000);
+    let report = e.core.lifecycle.sweep(&ctx(), &["n".into()]).await.unwrap();
+    e.core.lifecycle.settle().await;
+    assert_eq!(report.hibernated, 0);
+    assert_eq!(e.state().await, WorkspaceState::Ready);
+    assert!(e.rt.inner.snapshots().is_empty());
+    m.hold_hibernate(&ctx(), "n", "w", None).await.unwrap();
+    e.core.lifecycle.hibernate(&ctx(), "n", "w").await.unwrap();
+    e.core.lifecycle.settle().await;
+    assert_eq!(e.rt.inner.snapshots().len(), 1);
+}

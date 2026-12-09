@@ -324,6 +324,8 @@ impl Workspaces {
             box_ref: box_ref.clone(),
             box_settings: Some(settings),
             token_hash: Some(hash),
+            rotate_hashes: vec![],
+            hibernate_hold: None,
             state_since: None,
             error: None,
         };

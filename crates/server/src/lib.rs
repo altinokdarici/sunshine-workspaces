@@ -12,7 +12,7 @@ use axum::extract::{MatchedPath, Path, RawQuery, Request, State};
 use axum::http::{header, HeaderMap, HeaderValue, Method, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::Response;
-use axum::routing::{get, post};
+use axum::routing::{get, post, put};
 use axum::Router;
 use serde::Serialize;
 use serde_json::Value;
@@ -412,13 +412,16 @@ pub fn public_routes() -> Router<AppState> {
 
 const INTERNAL_PREFIX: &str = "/internal/v1/namespaces/";
 
+fn bearer(h: &HeaderMap) -> Option<&str> {
+    h.get(header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .strip_prefix("Bearer ")
+}
+
 /// Checks the box token; every agent host call needs it.
 async fn authorize(s: &AppState, h: &HeaderMap, ns: &str, key: &str) -> Result<(), Response> {
-    let header = h
-        .get(header::AUTHORIZATION)
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or("");
-    let token = header.strip_prefix("Bearer ");
+    let token = bearer(h);
     s.traced(
         "core.messages.authorize",
         s.core.messages.authorize(&ctx_of(h), ns, key, token),
@@ -562,6 +565,73 @@ async fn complete(
     )
 }
 
+/// Exchanges a box token from before a memory-snapshot resume for a new one.
+async fn rotate_token(State(s): State<AppState>, h: HeaderMap, Path((ns, key)): NsKey) -> Response {
+    match s
+        .traced(
+            "core.messages.rotateToken",
+            s.core
+                .messages
+                .rotate_token(&ctx_of(&h), &ns, &key, bearer(&h)),
+        )
+        .await
+    {
+        Ok(token) => {
+            let mut res = json(200, &serde_json::json!({ "token": token }));
+            res.headers_mut()
+                .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+            res
+        }
+        Err(e) => core_error(&e),
+    }
+}
+
+async fn set_hibernate_hold(
+    State(s): State<AppState>,
+    h: HeaderMap,
+    Path((ns, key)): NsKey,
+    body: Bytes,
+) -> Response {
+    if let Err(r) = authorize(&s, &h, &ns, &key).await {
+        return r;
+    }
+    let reason = match zod::hibernate_hold(&body_json(&body)) {
+        Ok(r) => r,
+        Err(i) => return issues(i),
+    };
+    hold(&s, &h, &ns, &key, Some(reason)).await
+}
+
+async fn clear_hibernate_hold(
+    State(s): State<AppState>,
+    h: HeaderMap,
+    Path((ns, key)): NsKey,
+) -> Response {
+    if let Err(r) = authorize(&s, &h, &ns, &key).await {
+        return r;
+    }
+    hold(&s, &h, &ns, &key, None).await
+}
+
+async fn hold(
+    s: &AppState,
+    h: &HeaderMap,
+    ns: &str,
+    key: &str,
+    reason: Option<String>,
+) -> Response {
+    match s
+        .traced(
+            "core.messages.holdHibernate",
+            s.core.messages.hold_hibernate(&ctx_of(h), ns, key, reason),
+        )
+        .await
+    {
+        Ok(()) => empty(204),
+        Err(e) => core_error(&e),
+    }
+}
+
 /// The agent host API, under `/internal/v1`.
 pub fn internal_routes() -> Router<AppState> {
     let ws = "/internal/v1/namespaces/{ns}/workspaces/{key}";
@@ -574,6 +644,11 @@ pub fn internal_routes() -> Router<AppState> {
             get(github_token),
         )
         .route(&format!("{ws}/messages/{{id}}/result"), post(complete))
+        .route(&format!("{ws}/token"), post(rotate_token))
+        .route(
+            &format!("{ws}/hibernate-hold"),
+            put(set_hibernate_hold).delete(clear_hibernate_hold),
+        )
 }
 
 // ---- assembly ---------------------------------------------------------------

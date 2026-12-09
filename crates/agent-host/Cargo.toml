@@ -14,7 +14,8 @@ path = "src/main.rs"
 
 [dependencies]
 hex.workspace = true
-reqwest.workspace = true
+libc = "0.2"
+reqwest = { workspace = true, features = ["rustls-tls-native-roots"] }
 serde_json.workspace = true
 sha2.workspace = true
 tokio.workspace = true

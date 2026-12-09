@@ -129,6 +129,7 @@ struct Extra {
     path: Option<PathBuf>,
     env: Vec<(&'static str, &'static str)>,
     github_tokens: Vec<&'static str>,
+    credentials_dir: Option<PathBuf>,
 }
 
 async fn setup(name: &str, script: Vec<Reply>, agent_cmd: Option<&str>, extra: Extra) -> Setup {
@@ -146,6 +147,7 @@ async fn setup(name: &str, script: Vec<Reply>, agent_cmd: Option<&str>, extra: E
     opts.heartbeat = Duration::from_millis(50);
     opts.token_refresh = Duration::from_millis(100);
     opts.log = Arc::new(|_| {});
+    opts.credentials_dir = extra.credentials_dir;
     for (k, v) in extra.env {
         opts.base_env.retain(|(name, _)| name != k);
         opts.base_env.push((k.into(), v.into()));
@@ -187,6 +189,21 @@ async fn claims_a_message_runs_the_agent_and_posts_its_stdout() {
         "/internal/v1/namespaces/ns/workspaces/k1/messages/m1/result"
     );
     assert_eq!(s.svc.body(1), json!({"answer": "answer: hello\n"}));
+}
+
+#[tokio::test]
+async fn ends_the_turn_and_kills_leftover_processes_holding_its_output() {
+    let s = setup(
+        "leftovers",
+        vec![message("m1", "hello"), ok(json!({}))],
+        Some(r#"sleep 30 & echo done"#),
+        Extra::default(),
+    )
+    .await;
+    tokio::time::timeout(Duration::from_secs(10), s.host.step())
+        .await
+        .expect("the turn ends without waiting for its leftovers");
+    assert_eq!(s.svc.body(1), json!({"answer": "done\n"}));
 }
 
 #[tokio::test]
@@ -472,4 +489,67 @@ fn derives_a_stable_v5_shaped_session_id() {
     assert_eq!(tail("abcdef", 3), "def");
     assert_eq!(parse_offset("x"), 0);
     assert_eq!(parse_offset("77"), 77);
+}
+
+#[tokio::test]
+async fn exchanges_a_rotated_box_token_and_retries() {
+    let s = setup(
+        "rotate",
+        vec![
+            status(401, "Invalid box token"),
+            ok(json!({"token": "tok2"})),
+            message("m1", "x"),
+            ok(json!({})),
+        ],
+        Some("echo ok"),
+        Extra::default(),
+    )
+    .await;
+    assert!(s.host.step().await);
+    let calls = s.svc.calls();
+    let seen: Vec<_> = calls
+        .iter()
+        .map(|c| {
+            (
+                c.url.rsplit('/').next().unwrap(),
+                c.auth.as_deref().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        seen,
+        [
+            ("next?wait=1", "Bearer tok"),
+            ("token", "Bearer tok"),
+            ("next?wait=1", "Bearer tok2"),
+            ("result", "Bearer tok2"),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn holds_hibernate_before_reporting_when_credentials_cannot_be_wiped() {
+    let home = scratch("wipe-fails-root");
+    // A file where the credentials dir should be: removing it as a dir fails.
+    let creds = home.join("creds");
+    std::fs::write(&creds, "x").unwrap();
+    let s = setup(
+        "wipe-fails",
+        vec![message("m1", "x"), ok(json!({})), ok(json!({}))],
+        Some("echo ok"),
+        Extra {
+            credentials_dir: Some(creds),
+            ..Default::default()
+        },
+    )
+    .await;
+    assert!(s.host.step().await);
+    let calls = s.svc.calls();
+    assert_eq!(calls[1].method, "PUT");
+    assert!(calls[1].url.ends_with("/hibernate-hold"));
+    assert!(s.svc.body(1)["reason"]
+        .as_str()
+        .unwrap()
+        .contains("could not wipe credentials"));
+    assert!(calls[2].url.ends_with("/result"));
 }

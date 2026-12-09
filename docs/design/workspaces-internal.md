@@ -105,6 +105,13 @@ Boxes call `/internal/v1/namespaces/{ns}/workspaces/{key}/…` with
   GitHub App installation token for the running message (`Cache-Control:
   no-store`). `404` if the namespace has no `copilot.githubApp`, `409` if the
   message is not running, `503` if GitHub fails.
+- `POST token` exchanges a box token from before a memory-snapshot resume
+  for a new one: `{token}` (`no-store`). Only tokens listed in the record's
+  `rotateHashes` qualify; anything else is `401`. See "Box token rotation".
+- `PUT hibernate-hold` with `{reason}` asks the service not to hibernate (the
+  host couldn't wipe credentials, so a snapshot would keep them);
+  `DELETE hibernate-hold` lifts it. While held, the hibernate API is a `409`
+  with the reason and the reaper skips the workspace.
 
 ## GitHub App tokens
 
@@ -179,7 +186,18 @@ when the current state began.
   message and then bumps the workspace's `lastActiveAt`, which changes its
   etag, so a message racing an idle hibernate either makes the CAS fail or is
   seen by the check after `hibernated`, which resumes right away. A hibernate
-  failure returns the workspace to `ready` with `error` set.
+  failure returns the workspace to `ready` with `error` set. The CAS also
+  requires no `hibernateHold` (see below).
+- **Credentials before a snapshot**: the agent host runs each turn in its own
+  process group and kills the group when the turn ends, then removes the whole
+  credentials dir (every message's token file, askpass and `gh` shim) **before**
+  posting the result, and wipes it again at startup. If the wipe fails it
+  `PUT`s `hibernate-hold` first, so no snapshot (and no new ACA snapshot, the
+  previous one is kept) is taken until a later wipe succeeds and lifts it.
+  Since hibernate needs no running message, a snapshot never sees a turn's
+  credentials. The host also removes the env file it was started from
+  (`/etc/workspaces/box.env`, `WORKSPACES_ENV_FILE`) and hides
+  `WORKSPACES_TOKEN` from the agent. Applies to every runtime.
 - **Resume**: a message posted to a hibernated workspace calls `wake`, which
   starts a resume in the background. Resuming sets `lastActiveAt` to now. A
   resume failure returns the workspace to `hibernated` with `error` set; the
@@ -224,8 +242,10 @@ when the current state began.
   Destroy removes the container.
 - **ACA sandbox** (`snapshot: "memory"`, `crates/box-aca`): hibernate is a
   memory and disk snapshot, then the sandbox is deleted; resume creates a
-  sandbox from the snapshot (processes, including the agent host, continue)
-  and deletes the snapshot. Env, including the box token, goes in a root-only
+  sandbox from the snapshot (processes, including the agent host, continue).
+  The snapshot is kept (listed in the ref as `gc=`) until the next hibernate
+  has published a new one, then deleted, so a failure while resumed never
+  loses the workspace. Env, including the box token, goes in a root-only
   file written through the files API, not in the sandbox's readable
   `environment`. Boxes pull from the service, so `WORKSPACES_INTERNAL_URL`
   must be a public https URL. Sandboxes stay up between messages and
@@ -237,6 +257,18 @@ stored on the workspace record. A token only authorizes its own workspace;
 anything else gets `401`. The token reaches the box as env through
 `BoxRuntime.create({ env })`, with `WORKSPACES_URL` (from
 `WORKSPACES_INTERNAL_URL`) and `WORKSPACES_WORKSPACE`.
+
+### Box token rotation
+
+A memory snapshot holds the agent host's memory, box token included. So when a
+workspace on a `memory` runtime resumes, the resume CAS moves the token's hash
+from `tokenHash` to `rotateHashes` (keeping at most the previous one too, in
+case an exchange reply was lost) and clears `tokenHash`. The host's next call
+gets `401`; it then calls `POST token` with the old token, gets a new one, keeps
+it in memory only, and retries. The first call authorized by the new token
+clears `rotateHashes`, so a token read from an old snapshot is useless. Nothing
+is pushed into the box. `disk` runtimes (Docker) restart the host with its
+original env, so they keep the token.
 
 ## Configuration
 

@@ -5,11 +5,13 @@ A `BoxRuntime` on [Azure Container Apps sandboxes](https://learn.microsoft.com/a
 Capabilities: `snapshot: "memory"`.
 
 - **Create**: a sandbox from the configured disk image with labels `project=workspaces` and `workspaces-box=<box id>` (`<ns>-<key>` sanitized, ≤ 40 chars, plus an 8-hex hash), the configured size with a 10 Gi disk, and a lifecycle `autoDelete` backstop (`autoDeleteSeconds`, default 30 days). Then, through the files API (which writes as root): `1` to `/proc/sys/vm/overcommit_memory` (boxes have no swap) and `BoxSpec.env` as a shell-quoted env file at `/etc/workspaces/box.env` (mode 600). The sandbox's entrypoint waits for that file, sources it and `exec`s `command` (default `/opt/workspaces/agent-host`, the default image's CMD). Secrets never go in the sandbox's `environment` (readable by anyone with data-plane read), labels or command line.
-- **Hibernate**: a memory and disk snapshot named `<box id>-<base36 time><4 hex>` (≤ 63 chars), then the sandbox is deleted. Running processes, including the agent host, continue after resume.
-- **Resume**: checks the snapshot's name belongs to the box, deletes any stray sandbox of the box (from an earlier failed resume), creates a sandbox from the snapshot, writes `overcommit_memory` again and deletes the snapshot. The next hibernate makes a new one.
+- **Hibernate**: a memory and disk snapshot named `<box id>-<base36 time><4 hex>` (≤ 63 chars), then the sandbox is deleted, then the snapshots the sandbox was resumed from (its ref's `gc=` list) are deleted; any that fail stay in the new ref's list. Running processes, including the agent host, continue after resume.
+- **Resume**: checks the snapshot's name belongs to the box, deletes any stray sandbox of the box (from an earlier failed resume), creates a sandbox from the snapshot and writes `overcommit_memory` again. The snapshot is **kept** and added to the running ref's `gc=` list until the next hibernate has published a new one, so a failed resume or a sandbox lost while running never loses the workspace.
 - **Destroy**: lists the box's sandboxes by label, refuses if any carries labels that aren't ours, deletes them, then deletes every snapshot whose name starts with the box id. 404s count as done, so it is idempotent.
 
-Refs: `sandbox/<box id>/<sandbox id>` while running, `snapshot/<box id>/<snapshot id>` while hibernated.
+Refs: `sandbox/<box id>/<sandbox id>` while running, `snapshot/<box id>/<snapshot id>` while hibernated, either followed by `/gc=<snapshot id>,…` when older snapshots await deletion.
+
+HTTP: every request has a 10 s connect and 60 s total timeout. Throttling (`429`), `500`/`502`/`503`/`504`, timeouts and connect errors are retried up to 5 tries with exponential backoff (500 ms doubling to 30 s, jittered), honoring `Retry-After` (seconds, capped at 60 s). Creates (`PUT /sandboxes`, `POST …/snapshot`) aren't idempotent, so they are only retried after `429` or a connect error, where the service can't have acted.
 
 Exports `AcaBoxSettings` and its parser for namespace config:
 
@@ -50,7 +52,8 @@ Also exports `check_service_url(url)`: boxes pull work from the service, so thei
 - Exec in a sandbox is unprivileged; the files API runs as root. Exec isn't used by this runtime.
 - No swap: tools that reserve a lot of virtual memory crash without `overcommit_memory=1`, which is set after every create and resume.
 - Volumes are not used: a snapshot pins a mounted volume.
-- A memory snapshot keeps the box's in-memory secrets (env) as well as its disk.
+- A memory snapshot keeps the box's in-memory secrets (env) as well as its disk. The agent host deletes the env file once loaded and wipes GitHub credentials after each turn, and the service rotates the box token on every resume (see `docs/design/workspaces-internal.md`), so a snapshot's token is useless once the host has exchanged it.
+- Sandbox egress goes through a TLS-inspecting proxy: the agent host trusts the system CA store and `images/default` points Node, OpenSSL and Python tools at it.
 - Not live-tested yet; unit tests run against a fake `AcaClient` passed to `AcaRuntime::new`.
 
 ## Boundaries

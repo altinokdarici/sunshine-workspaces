@@ -1,5 +1,5 @@
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde_json::{json, Value};
@@ -7,7 +7,7 @@ use sha2::{Digest, Sha256};
 use tokio::process::Command;
 use tokio::sync::watch;
 
-use crate::credentials::{refresh_token, write_credentials, EnvChanges};
+use crate::credentials::{refresh_token, wipe_credentials, write_credentials, EnvChanges};
 
 pub type Log = Arc<dyn Fn(&str) + Send + Sync>;
 
@@ -90,7 +90,10 @@ impl HostOptions {
             credentials_dir: None,
             token_refresh: TOKEN_REFRESH,
             token_retry: TOKEN_RETRY,
-            base_env: std::env::vars().collect(),
+            // The agent never sees the box token.
+            base_env: std::env::vars()
+                .filter(|(k, _)| k != "WORKSPACES_TOKEN")
+                .collect(),
             log: Arc::new(|line| println!("{line}")),
             stop: Stop::default(),
         }
@@ -112,6 +115,13 @@ const HEARTBEAT: Duration = Duration::from_secs(30);
 const TOKEN_REFRESH: Duration = Duration::from_secs(45 * 60);
 const TOKEN_RETRY: Duration = Duration::from_secs(30);
 const TOKEN_RETRY_MAX: Duration = Duration::from_secs(5 * 60);
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+/// Added to the long-poll wait for the per-request timeout, so a dead
+/// connection (e.g. after a snapshot restore) fails instead of hanging.
+const REQUEST_SLACK: Duration = Duration::from_secs(30);
+const KEEPALIVE: Duration = Duration::from_secs(15);
+/// Short, so pooled connections don't outlive a hibernate.
+const POOL_IDLE: Duration = Duration::from_secs(10);
 
 pub const RESTARTED_ERROR: &str = "lost: the agent host restarted during the turn";
 
@@ -184,8 +194,43 @@ async fn run(
             None => cmd.env_remove(k),
         };
     }
-    cmd.stdin(std::process::Stdio::null());
-    match cmd.output().await {
+    cmd.stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        // Its own group, so everything the turn started can be killed when it ends.
+        .process_group(0);
+    let output = match cmd.spawn() {
+        Ok(mut child) => {
+            let pgid = child.id();
+            // Read the pipes apart from the wait: leftovers holding them open must not block the kill.
+            let read = |pipe: Option<Box<dyn tokio::io::AsyncRead + Send + Unpin>>| {
+                tokio::spawn(async move {
+                    let mut buf = Vec::new();
+                    if let Some(mut pipe) = pipe {
+                        let _ = tokio::io::AsyncReadExt::read_to_end(&mut pipe, &mut buf).await;
+                    }
+                    buf
+                })
+            };
+            let stdout = read(child.stdout.take().map(|p| Box::new(p) as _));
+            let stderr = read(child.stderr.take().map(|p| Box::new(p) as _));
+            let status = child.wait().await;
+            if let Some(pgid) = pgid {
+                // SAFETY: plain syscall; signals only the turn's process group.
+                unsafe { libc::kill(-(pgid as i32), libc::SIGKILL) };
+            }
+            match status {
+                Ok(status) => Ok(std::process::Output {
+                    status,
+                    stdout: stdout.await.unwrap_or_default(),
+                    stderr: stderr.await.unwrap_or_default(),
+                }),
+                Err(e) => Err(e),
+            }
+        }
+        Err(e) => Err(e),
+    };
+    match output {
         Ok(o) => Outcome {
             exit_code: o.status.code().unwrap_or(1),
             stdout: String::from_utf8_lossy(&o.stdout).into_owned(),
@@ -209,6 +254,11 @@ async fn failure(what: &str, res: reqwest::Response) -> String {
 struct Inner {
     opts: HostOptions,
     http: reqwest::Client,
+    /// The box token; replaced when the service rotates it after a resume.
+    token: Mutex<String>,
+    credentials_root: PathBuf,
+    /// Whether this process asked the service not to hibernate.
+    held: Mutex<bool>,
     base: String,
     session_id: String,
     marker: PathBuf,
@@ -240,8 +290,22 @@ impl AgentHost {
             .state_dir
             .clone()
             .unwrap_or_else(|| opts.work_dir.join(".ws"));
+        let http = reqwest::Client::builder()
+            .connect_timeout(CONNECT_TIMEOUT)
+            .timeout(Duration::from_secs(opts.wait_seconds) + REQUEST_SLACK)
+            .tcp_keepalive(KEEPALIVE)
+            .pool_idle_timeout(POOL_IDLE)
+            .build()
+            .expect("http client");
+        let credentials_root = opts
+            .credentials_dir
+            .clone()
+            .unwrap_or_else(|| opts.copilot_home.join("workspaces-credentials"));
         AgentHost(Arc::new(Inner {
-            http: reqwest::Client::new(),
+            http,
+            token: Mutex::new(opts.token.clone()),
+            credentials_root,
+            held: Mutex::new(false),
             base,
             marker: opts.copilot_home.join("workspaces-session-started"),
             events_file: opts
@@ -276,10 +340,94 @@ impl AgentHost {
     }
 
     fn request(&self, method: reqwest::Method, path: &str) -> reqwest::RequestBuilder {
+        let token = self.0.token.lock().unwrap().clone();
         self.0
             .http
             .request(method, format!("{}{path}", self.0.base))
-            .header("authorization", format!("Bearer {}", self.0.opts.token))
+            .header("authorization", format!("Bearer {token}"))
+    }
+
+    /// Sends a request; on 401 exchanges the box token (rotated by the service
+    /// after a memory-snapshot resume) and sends it once more.
+    async fn send(
+        &self,
+        method: reqwest::Method,
+        path: &str,
+        body: Option<String>,
+    ) -> Res<reqwest::Response> {
+        let build = || {
+            let req = self.request(method.clone(), path);
+            match &body {
+                Some(b) => req
+                    .header("content-type", "application/json")
+                    .body(b.clone()),
+                None => req,
+            }
+        };
+        let res = build().send().await.map_err(|e| e.to_string())?;
+        if res.status() != 401 || !self.rotate().await {
+            return Ok(res);
+        }
+        build().send().await.map_err(|e| e.to_string())
+    }
+
+    /// Exchanges the current box token for a new one. Returns whether it did.
+    async fn rotate(&self) -> bool {
+        let res = match self.request(reqwest::Method::POST, "/token").send().await {
+            Ok(r) if r.status().is_success() => r,
+            _ => return false,
+        };
+        let token = res
+            .json::<Value>()
+            .await
+            .ok()
+            .and_then(|v| v.get("token")?.as_str().map(str::to_owned));
+        match token {
+            Some(t) if !t.is_empty() => {
+                *self.0.token.lock().unwrap() = t;
+                self.log("box token rotated");
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Removes every message's credentials. If that fails, asks the service not
+    /// to hibernate (a snapshot would keep them) until a later wipe succeeds.
+    async fn wipe(&self) {
+        let failed = wipe_credentials(&self.0.credentials_root).err();
+        let held = *self.0.held.lock().unwrap();
+        match failed {
+            Some(e) => {
+                let reason = format!("agent host could not wipe credentials ({e})");
+                self.log(&reason);
+                let body = json!({"reason": reason}).to_string();
+                if self
+                    .retry("hold", || self.set_hold(Some(body.clone())))
+                    .await
+                    .is_some()
+                {
+                    *self.0.held.lock().unwrap() = true;
+                }
+            }
+            None if held && self.retry("unhold", || self.set_hold(None)).await.is_some() => {
+                *self.0.held.lock().unwrap() = false;
+            }
+            None => {}
+        }
+    }
+
+    async fn set_hold(&self, body: Option<String>) -> Res<()> {
+        let method = if body.is_some() {
+            reqwest::Method::PUT
+        } else {
+            reqwest::Method::DELETE
+        };
+        let res = self.send(method, "/hibernate-hold", body).await?;
+        if !res.status().is_success() {
+            return Err(failure("hibernate-hold", res).await);
+        }
+        Ok(())
     }
 
     /// Runs the agent for one prompt. Copilot CLI resumes the same session across turns.
@@ -323,14 +471,10 @@ impl AgentHost {
     }
 
     async fn next(&self) -> Res<Option<Value>> {
-        let send = self
-            .request(
-                reqwest::Method::GET,
-                &format!("/messages/next?wait={}", self.0.opts.wait_seconds),
-            )
-            .send();
+        let path = format!("/messages/next?wait={}", self.0.opts.wait_seconds);
+        let send = self.send(reqwest::Method::GET, &path, None);
         let res = tokio::select! {
-            r = send => r.map_err(|e| e.to_string())?,
+            r = send => r?,
             _ = self.0.opts.stop.wait() => return Err("aborted".into()),
         };
         if res.status() == 204 {
@@ -345,15 +489,12 @@ impl AgentHost {
     /// `Ok` once the service has the result (or has refused it for good).
     async fn report(&self, id: &str, result: &Value) -> Res<()> {
         let res = self
-            .request(
+            .send(
                 reqwest::Method::POST,
                 &format!("/messages/{}/result", encode(id)),
+                Some(result.to_string()),
             )
-            .header("content-type", "application/json")
-            .body(result.to_string())
-            .send()
-            .await
-            .map_err(|e| e.to_string())?;
+            .await?;
         // 409: the service already finished it differently (e.g. failed it as lost); nothing to do.
         if res.status() == 409 {
             let text = res.text().await.unwrap_or_default();
@@ -369,13 +510,12 @@ impl AgentHost {
     /// The message's GitHub App token, or `None` when the namespace has no app (404).
     async fn github_token(&self, id: &str) -> Res<Option<String>> {
         let res = self
-            .request(
+            .send(
                 reqwest::Method::GET,
                 &format!("/messages/{}/github-token", encode(id)),
+                None,
             )
-            .send()
-            .await
-            .map_err(|e| e.to_string())?;
+            .await?;
         if res.status() == 404 {
             return Ok(None);
         }
@@ -419,13 +559,12 @@ impl AgentHost {
 
     async fn heartbeat(&self, id: &str) -> Res<()> {
         let res = self
-            .request(
+            .send(
                 reqwest::Method::POST,
                 &format!("/messages/{}/heartbeat", encode(id)),
+                None,
             )
-            .send()
-            .await
-            .map_err(|e| e.to_string())?;
+            .await?;
         if !res.status().is_success() {
             return Err(failure("heartbeat", res).await);
         }
@@ -485,13 +624,10 @@ impl AgentHost {
             };
             let text = String::from_utf8_lossy(&buf[..end]);
             let lines: Vec<&str> = text.split('\n').filter(|l| !l.trim().is_empty()).collect();
+            let body = json!({"offset": offset, "lines": lines}).to_string();
             let res = self
-                .request(reqwest::Method::POST, "/events")
-                .header("content-type", "application/json")
-                .body(json!({"offset": offset, "lines": lines}).to_string())
-                .send()
-                .await
-                .map_err(|e| e.to_string())?;
+                .send(reqwest::Method::POST, "/events", Some(body))
+                .await?;
             if !res.status().is_success() {
                 return Err(failure("events", res).await);
             }
@@ -592,11 +728,7 @@ impl AgentHost {
         };
 
         let o = &self.0.opts;
-        let credentials = o
-            .credentials_dir
-            .clone()
-            .unwrap_or_else(|| o.copilot_home.join("workspaces-credentials"))
-            .join(&id);
+        let credentials = self.0.credentials_root.join(&id);
         let refresh = Stop::default();
         let outcome = match self.github_token(&id).await {
             Ok(token) => {
@@ -641,7 +773,8 @@ impl AgentHost {
             },
         };
         refresh.trigger();
-        let _ = std::fs::remove_dir_all(&credentials);
+        // Before the result: once it is in, the service may snapshot the box.
+        self.wipe().await;
         turn.trigger();
         let _ = beat.await;
         let _ = shipper.await;
@@ -668,6 +801,9 @@ impl AgentHost {
     }
 
     pub async fn run(&self) {
+        // A previous process may have died mid-turn and left credentials (and a hold) behind.
+        *self.0.held.lock().unwrap() = true;
+        self.wipe().await;
         while !self.0.opts.stop.is_set() {
             self.step().await;
         }

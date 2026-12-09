@@ -456,6 +456,21 @@ pub fn send_message(body: &Value) -> Result<String, Issues> {
     text.ok_or(issues)
 }
 
+/// `HibernateHold`: returns the reason.
+pub fn hibernate_hold(body: &Value) -> Result<String, Issues> {
+    let mut issues = Issues::default();
+    let Some(map) = object(&mut issues, body, &root()) else {
+        return Err(issues);
+    };
+    let reason = Str {
+        min: Some(1),
+        max: Some(1000),
+        regex: None,
+    }
+    .value(&mut issues, map.get("reason"), &field("reason"));
+    reason.ok_or(issues)
+}
+
 /// `SessionEvents`: returns the lines.
 pub fn session_events(body: &Value) -> Result<Vec<String>, Issues> {
     let mut issues = Issues::default();

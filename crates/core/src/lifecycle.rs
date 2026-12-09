@@ -21,6 +21,17 @@ use crate::{
     RuntimeFor,
 };
 
+/// A memory snapshot holds the box token, so after resume it may only be
+/// exchanged for a new one (once the host does, the captured token is dead).
+/// Keeps the previous exchangeable hash too, in case an exchange's reply was lost.
+fn rotate_on_resume(w: &mut StoredWorkspace) {
+    if let Some(h) = w.token_hash.take() {
+        w.rotate_hashes.retain(|x| *x != h);
+        w.rotate_hashes.insert(0, h);
+        w.rotate_hashes.truncate(2);
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct LifecycleReport {
     pub hibernated: u64,
@@ -352,6 +363,7 @@ impl Lifecycle {
         trigger: LifecycleTrigger,
     ) -> CoreResult<()> {
         let runtime = self.runtime_of(&ns, &w)?;
+        let memory = runtime.capabilities().snapshot == ws_box::Snapshot::Memory;
         let r = match runtime.resume(&w.box_ref).await {
             Ok(r) => r,
             Err(e) => {
@@ -375,6 +387,9 @@ impl Lifecycle {
                 // Waking counts as activity, so the reaper doesn't hibernate it right away.
                 n.last_active_at = at.clone();
                 n.expires_at = expires_at(&at, &n.ttl);
+                if memory {
+                    rotate_on_resume(&mut n);
+                }
                 n
             })
             .await?;
@@ -430,6 +445,8 @@ impl Lifecycle {
                 key,
                 |c| async move {
                     Ok(c.state == WorkspaceState::Ready
+                        // The host couldn't wipe credentials: don't snapshot them.
+                        && c.hibernate_hold.is_none()
                         && idle_before.is_none_or(|b| parse_f(&c.last_active_at) <= b)
                         // Sending a message touches the record, so this check and the CAS are atomic.
                         && !self
@@ -519,6 +536,12 @@ impl Lifecycle {
             return err(
                 ErrorKind::Conflict,
                 format!("Workspace '{key}' runs on a box that can't hibernate"),
+            );
+        }
+        if let Some(reason) = &current.value.hibernate_hold {
+            return err(
+                ErrorKind::Conflict,
+                format!("Workspace '{key}' can't hibernate: {reason}"),
             );
         }
         match self
