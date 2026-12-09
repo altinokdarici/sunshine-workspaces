@@ -35,7 +35,7 @@ Timestamps are ISO 8601 strings. Errors use the shape in [Errors](#errors).
 ### Namespaces
 
 Namespaces are declared in the server config file, not created over the API
-(see `apps/server/README.md`). Each declares its box settings inline (box type
+(see `crates/server/README.md`). Each declares its box settings inline (box type
 plus that type's settings, e.g. a Docker image), a `defaultTtl` and labels. With
 no config file the server runs a single `default` namespace. The API only reads
 them. Who may call which namespace is decided by the auth layer (planned).

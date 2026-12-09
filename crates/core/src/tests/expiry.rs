@@ -1,0 +1,345 @@
+use std::sync::Arc;
+
+use serde_json::json;
+
+use super::*;
+use crate::store::ExpiryRow;
+use crate::types::{
+    CreateWorkspace, LifecycleKind, LifecycleTrigger, MessageResult, WorkspaceListQuery,
+    WorkspaceState,
+};
+
+const HOUR: i64 = 3_600_000;
+
+struct Env {
+    core: Core,
+    store: Store,
+    backend: Arc<ws_store::MemoryStore>,
+    rt: Arc<Flaky>,
+    rec: Arc<Recorder>,
+    clock: ManualClock,
+}
+
+fn setup() -> Env {
+    let clock = ManualClock::at("2026-01-01T00:00:00Z");
+    let rt = Flaky::new();
+    let rec = Arc::new(Recorder::default());
+    let backend = Arc::new(ws_store::memory_store());
+    let store = Store::new(backend.clone());
+    let mut n = ns("n");
+    n.default_ttl = "PT1H".into();
+    let core = create_core(CoreDeps {
+        store: store.clone(),
+        now: clock.clock(),
+        namespaces: vec![n],
+        runtime_for: Some(runtime_for(rt.clone())),
+        observer: Some(rec.clone()),
+        ..Default::default()
+    });
+    Env {
+        core,
+        store,
+        backend,
+        rt,
+        rec,
+        clock,
+    }
+}
+
+fn row(key: &str, at: &str) -> ExpiryRow {
+    ExpiryRow {
+        key: key.into(),
+        expires_at: at.into(),
+    }
+}
+
+#[tokio::test]
+async fn deletes_expired_and_keeps_rest() {
+    let e = setup();
+    e.core
+        .workspaces
+        .create(&ctx(), "n", "old", Default::default())
+        .await
+        .unwrap();
+    e.core
+        .workspaces
+        .create(
+            &ctx(),
+            "n",
+            "long",
+            CreateWorkspace {
+                ttl: Some("PT3H".into()),
+                labels: None,
+            },
+        )
+        .await
+        .unwrap();
+    e.clock.advance(HOUR);
+    let r = e.core.workspaces.sweep_expired(&ctx()).await.unwrap();
+    assert_eq!(r.deleted.len(), 1);
+    assert_eq!(
+        (
+            r.deleted[0].namespace.as_str(),
+            r.deleted[0].key.as_str(),
+            r.deleted[0].expires_at.as_str()
+        ),
+        ("n", "old", "2026-01-01T01:00:00.000Z")
+    );
+    assert_eq!((r.skipped, r.failed), (0, 0));
+    assert_eq!(e.rt.destroyed.lock().unwrap().len(), 1);
+    assert!(e.core.workspaces.get(&ctx(), "n", "old").await.is_err());
+    assert!(e.core.workspaces.get(&ctx(), "n", "long").await.is_ok());
+    assert_eq!(e.store.count_workspaces("n").await.unwrap(), 1.0);
+    let last = e.rec.events.lock().unwrap().last().cloned().unwrap();
+    assert_eq!(
+        (last.kind, last.trigger, last.ok),
+        (LifecycleKind::Delete, LifecycleTrigger::Expiry, true)
+    );
+}
+
+#[tokio::test]
+async fn extends_expiry_on_activity() {
+    let e = setup();
+    e.core
+        .workspaces
+        .create(&ctx(), "n", "w", Default::default())
+        .await
+        .unwrap();
+    e.clock.advance(HOUR / 2);
+    e.core.messages.send(&ctx(), "n", "w", "hi").await.unwrap();
+    let m = e
+        .core
+        .messages
+        .next(&ctx(), "n", "w", 0)
+        .await
+        .unwrap()
+        .unwrap();
+    e.core
+        .messages
+        .complete(
+            &ctx(),
+            "n",
+            "w",
+            &m.id,
+            &MessageResult::Answer {
+                answer: "ok".into(),
+            },
+        )
+        .await
+        .unwrap();
+    e.clock.advance(HOUR / 2);
+    assert!(e
+        .core
+        .workspaces
+        .sweep_expired(&ctx())
+        .await
+        .unwrap()
+        .deleted
+        .is_empty());
+    e.clock.advance(HOUR / 2);
+    assert_eq!(
+        e.core
+            .workspaces
+            .sweep_expired(&ctx())
+            .await
+            .unwrap()
+            .deleted
+            .len(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn skips_busy_workspace() {
+    let e = setup();
+    e.core
+        .workspaces
+        .create(&ctx(), "n", "w", Default::default())
+        .await
+        .unwrap();
+    e.core.messages.send(&ctx(), "n", "w", "hi").await.unwrap();
+    e.clock.advance(2 * HOUR);
+    let r = e.core.workspaces.sweep_expired(&ctx()).await.unwrap();
+    assert!(r.deleted.is_empty());
+    assert_eq!(r.skipped, 1);
+    e.core.messages.next(&ctx(), "n", "w", 0).await.unwrap();
+    let r = e.core.workspaces.sweep_expired(&ctx()).await.unwrap();
+    assert!(r.deleted.is_empty());
+    assert_eq!(r.skipped, 1);
+    assert!(e.core.workspaces.get(&ctx(), "n", "w").await.is_ok());
+}
+
+#[tokio::test]
+async fn overlapping_calls_share_one_pass() {
+    let e = setup();
+    e.core
+        .workspaces
+        .create(&ctx(), "n", "w", Default::default())
+        .await
+        .unwrap();
+    e.clock.advance(HOUR);
+    let hold = e.rt.gate.write().await;
+    let (c1, c2) = (e.core.workspaces.clone(), e.core.workspaces.clone());
+    let first = tokio::spawn(async move { c1.sweep_expired(&ctx()).await });
+    tokio::task::yield_now().await;
+    let second = tokio::spawn(async move { c2.sweep_expired(&ctx()).await });
+    tokio::task::yield_now().await;
+    drop(hold);
+    let (a, b) = (
+        first.await.unwrap().unwrap(),
+        second.await.unwrap().unwrap(),
+    );
+    assert_eq!(a, b);
+    assert_eq!(e.rt.destroyed.lock().unwrap().len(), 1);
+    assert!(e
+        .core
+        .workspaces
+        .sweep_expired(&ctx())
+        .await
+        .unwrap()
+        .deleted
+        .is_empty());
+}
+
+#[tokio::test]
+async fn keeps_record_when_destroy_fails_and_retries() {
+    let e = setup();
+    e.core
+        .workspaces
+        .create(&ctx(), "n", "w", Default::default())
+        .await
+        .unwrap();
+    e.clock.advance(HOUR);
+    *e.rt.fail_destroy.lock().unwrap() = Some("boom".into());
+    let r = e.core.workspaces.sweep_expired(&ctx()).await.unwrap();
+    assert!(r.deleted.is_empty());
+    assert_eq!(r.failed, 1);
+    assert_eq!(
+        e.core.workspaces.get(&ctx(), "n", "w").await.unwrap().state,
+        WorkspaceState::Ready
+    );
+    let last = e.rec.events.lock().unwrap().last().cloned().unwrap();
+    assert_eq!((last.kind, last.ok), (LifecycleKind::Delete, false));
+    *e.rt.fail_destroy.lock().unwrap() = None;
+    assert_eq!(
+        e.core
+            .workspaces
+            .sweep_expired(&ctx())
+            .await
+            .unwrap()
+            .deleted
+            .len(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn expiry_index_follows_writes() {
+    let e = setup();
+    e.core
+        .workspaces
+        .create(&ctx(), "n", "w", Default::default())
+        .await
+        .unwrap();
+    assert_eq!(
+        e.store
+            .expired("n", "2026-01-01T01:00:00.000Z", 10)
+            .await
+            .unwrap(),
+        vec![row("w", "2026-01-01T01:00:00.000Z")]
+    );
+    e.clock.advance(HOUR / 2);
+    e.core.messages.send(&ctx(), "n", "w", "hi").await.unwrap();
+    assert!(e
+        .store
+        .expired("n", "2026-01-01T01:00:00.000Z", 10)
+        .await
+        .unwrap()
+        .is_empty());
+    assert_eq!(
+        e.store
+            .expired("n", "2026-01-01T02:00:00.000Z", 10)
+            .await
+            .unwrap(),
+        vec![row("w", "2026-01-01T01:30:00.000Z")]
+    );
+    e.core.workspaces.delete(&ctx(), "n", "w").await.unwrap();
+    assert!(e
+        .store
+        .expired("n", "2027-01-01T00:00:00.000Z", 10)
+        .await
+        .unwrap()
+        .is_empty());
+    let l = e
+        .core
+        .workspaces
+        .list(
+            &ctx(),
+            "n",
+            WorkspaceListQuery {
+                limit: 10,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert!(l.items.is_empty());
+}
+
+#[tokio::test]
+async fn expiry_index_backfilled_once() {
+    let e = setup();
+    e.core
+        .workspaces
+        .create(&ctx(), "n", "w", Default::default())
+        .await
+        .unwrap();
+    let r = row("w", "2026-01-01T01:00:00.000Z");
+    e.store.drop_expiry("n", &r).await.unwrap();
+    assert!(e
+        .store
+        .expired("n", "2027-01-01T00:00:00.000Z", 10)
+        .await
+        .unwrap()
+        .is_empty());
+    e.store.backfill_expiry("n").await.unwrap();
+    e.store.backfill_expiry("n").await.unwrap();
+    assert_eq!(
+        e.store
+            .expired("n", "2027-01-01T00:00:00.000Z", 10)
+            .await
+            .unwrap(),
+        vec![r]
+    );
+}
+
+#[tokio::test]
+async fn sweep_drops_stale_rows() {
+    use ws_store::{Backend, Op};
+    let e = setup();
+    e.core
+        .workspaces
+        .create(&ctx(), "n", "w", Default::default())
+        .await
+        .unwrap();
+    e.backend
+        .batch(vec![Op::put(
+            "workspaces/n",
+            "~exp/2026-01-01T00:30:00.000Z/w",
+            json!({ "key": "w", "expiresAt": "2026-01-01T00:30:00.000Z" }),
+            None,
+        )])
+        .await
+        .unwrap();
+    e.clock.advance(HOUR * 3 / 4);
+    let r = e.core.workspaces.sweep_expired(&ctx()).await.unwrap();
+    assert_eq!((r.deleted.len(), r.skipped, r.failed), (0, 0, 0));
+    assert!(e.core.workspaces.get(&ctx(), "n", "w").await.is_ok());
+    assert_eq!(
+        e.store
+            .expired("n", "2027-01-01T00:00:00.000Z", 10)
+            .await
+            .unwrap(),
+        vec![row("w", "2026-01-01T01:00:00.000Z")]
+    );
+}

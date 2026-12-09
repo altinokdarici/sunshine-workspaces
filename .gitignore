@@ -5,3 +5,5 @@ dist/
 .env
 data/
 workspaces.config.json
+target/
+target-test-db/

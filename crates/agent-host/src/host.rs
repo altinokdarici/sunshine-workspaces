@@ -1,0 +1,679 @@
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use tokio::process::Command;
+use tokio::sync::watch;
+
+use crate::credentials::{refresh_token, write_credentials, EnvChanges};
+
+pub type Log = Arc<dyn Fn(&str) + Send + Sync>;
+
+/// A one-way stop flag shared by the host and its timers.
+#[derive(Clone)]
+pub struct Stop(Arc<watch::Sender<bool>>);
+
+impl Default for Stop {
+    fn default() -> Self {
+        Stop(Arc::new(watch::channel(false).0))
+    }
+}
+
+impl Stop {
+    pub fn trigger(&self) {
+        self.0.send_replace(true);
+    }
+    pub fn is_set(&self) -> bool {
+        *self.0.borrow()
+    }
+    pub async fn wait(&self) {
+        let _ = self.0.subscribe().wait_for(|v| *v).await;
+    }
+    /// Sleeps for `d`, or less if stopped.
+    pub async fn sleep(&self, d: Duration) {
+        tokio::select! {
+            _ = tokio::time::sleep(d) => {}
+            _ = self.wait() => {}
+        }
+    }
+}
+
+pub struct HostOptions {
+    /// Base URL of the Workspaces Service as reachable from the box.
+    pub url: String,
+    pub token: String,
+    /// `<namespace>/<key>`.
+    pub workspace: String,
+    /// Shell snippet run instead of Copilot CLI; the prompt is `$1`.
+    pub agent_cmd: Option<String>,
+    /// Where the session marker lives (COPILOT_HOME).
+    pub copilot_home: PathBuf,
+    pub work_dir: PathBuf,
+    /// The host's own state (turn marker, events offset). Defaults to `<work_dir>/.ws`.
+    pub state_dir: Option<PathBuf>,
+    pub wait_seconds: u64,
+    pub ship_interval: Duration,
+    pub heartbeat: Duration,
+    /// Where per-message GitHub credentials live. Defaults to `<copilot_home>/workspaces-credentials`.
+    pub credentials_dir: Option<PathBuf>,
+    /// How often a running message's GitHub token is refreshed.
+    pub token_refresh: Duration,
+    /// First retry delay after a failed refresh, doubling up to 5 min.
+    pub token_retry: Duration,
+    /// The env the agent inherits (the process env in production).
+    pub base_env: Vec<(String, String)>,
+    pub log: Log,
+    pub stop: Stop,
+}
+
+impl HostOptions {
+    pub fn new(
+        url: String,
+        token: String,
+        workspace: String,
+        copilot_home: PathBuf,
+        work_dir: PathBuf,
+    ) -> Self {
+        HostOptions {
+            url,
+            token,
+            workspace,
+            agent_cmd: None,
+            copilot_home,
+            work_dir,
+            state_dir: None,
+            wait_seconds: 25,
+            ship_interval: SHIP_INTERVAL,
+            heartbeat: HEARTBEAT,
+            credentials_dir: None,
+            token_refresh: TOKEN_REFRESH,
+            token_retry: TOKEN_RETRY,
+            base_env: std::env::vars().collect(),
+            log: Arc::new(|line| println!("{line}")),
+            stop: Stop::default(),
+        }
+    }
+}
+
+pub struct Outcome {
+    pub exit_code: i32,
+    pub stdout: String,
+    pub stderr: String,
+}
+
+const TAIL: usize = 4000;
+const CHUNK: u64 = 1024 * 1024;
+/// How often events are shipped while a turn runs.
+const SHIP_INTERVAL: Duration = Duration::from_secs(2);
+/// How often a running turn tells the service it is still alive.
+const HEARTBEAT: Duration = Duration::from_secs(30);
+const TOKEN_REFRESH: Duration = Duration::from_secs(45 * 60);
+const TOKEN_RETRY: Duration = Duration::from_secs(30);
+const TOKEN_RETRY_MAX: Duration = Duration::from_secs(5 * 60);
+
+pub const RESTARTED_ERROR: &str = "lost: the agent host restarted during the turn";
+
+/// A stable UUID (v5-shaped) derived from the workspace, used as the Copilot session id.
+pub fn session_id_for(workspace: &str) -> String {
+    let mut h = Sha256::digest(format!("workspaces:{workspace}").as_bytes());
+    h[6] = (h[6] & 0x0f) | 0x50;
+    h[8] = (h[8] & 0x3f) | 0x80;
+    let x = hex::encode(&h[..16]);
+    format!(
+        "{}-{}-{}-{}-{}",
+        &x[..8],
+        &x[8..12],
+        &x[12..16],
+        &x[16..20],
+        &x[20..]
+    )
+}
+
+/// `encodeURIComponent`.
+fn encode(s: &str) -> String {
+    let mut out = String::new();
+    for b in s.bytes() {
+        if b.is_ascii_alphanumeric() || b"-_.!~*'()".contains(&b) {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
+/// The last `n` characters of `s`.
+fn tail(s: &str, n: usize) -> &str {
+    let count = s.chars().count();
+    if count <= n {
+        return s;
+    }
+    let (i, _) = s.char_indices().nth(count - n).unwrap_or((0, ' '));
+    &s[i..]
+}
+
+/// JS `Number(s) || 0` for a non-negative byte offset.
+fn parse_offset(s: &str) -> u64 {
+    let t = s.trim();
+    if t.is_empty() {
+        return 0;
+    }
+    t.parse::<f64>()
+        .ok()
+        .filter(|n| n.is_finite() && *n > 0.0)
+        .map_or(0, |n| n as u64)
+}
+
+async fn run(
+    file: &str,
+    args: &[String],
+    cwd: &Path,
+    base: &[(String, String)],
+    env: &EnvChanges,
+) -> Outcome {
+    let mut cmd = Command::new(file);
+    cmd.args(args)
+        .current_dir(cwd)
+        .env_clear()
+        .envs(base.iter().cloned());
+    for (k, v) in env {
+        match v {
+            Some(v) => cmd.env(k, v),
+            None => cmd.env_remove(k),
+        };
+    }
+    cmd.stdin(std::process::Stdio::null());
+    match cmd.output().await {
+        Ok(o) => Outcome {
+            exit_code: o.status.code().unwrap_or(1),
+            stdout: String::from_utf8_lossy(&o.stdout).into_owned(),
+            stderr: String::from_utf8_lossy(&o.stderr).into_owned(),
+        },
+        Err(e) => Outcome {
+            exit_code: 127,
+            stdout: String::new(),
+            stderr: format!("Error: spawn {file}: {e}"),
+        },
+    }
+}
+
+type Res<T> = Result<T, String>;
+
+async fn failure(what: &str, res: reqwest::Response) -> String {
+    let status = res.status().as_u16();
+    format!("{what}: {status} {}", res.text().await.unwrap_or_default())
+}
+
+struct Inner {
+    opts: HostOptions,
+    http: reqwest::Client,
+    base: String,
+    session_id: String,
+    marker: PathBuf,
+    events_file: PathBuf,
+    state_dir: PathBuf,
+    offset_file: PathBuf,
+    /// Where boxes made before the state dir kept the offset.
+    legacy_offset_file: PathBuf,
+    /// `{messageId}` of the turn in progress; outlives the process, so a restart can tell.
+    current_file: PathBuf,
+}
+
+#[derive(Clone)]
+pub struct AgentHost(Arc<Inner>);
+
+impl AgentHost {
+    pub fn new(opts: HostOptions) -> Self {
+        let mut parts = opts.workspace.splitn(3, '/');
+        let namespace = parts.next().unwrap_or("");
+        let key = parts.next().unwrap_or("");
+        let url = opts.url.strip_suffix('/').unwrap_or(&opts.url);
+        let base = format!(
+            "{url}/internal/v1/namespaces/{}/workspaces/{}",
+            encode(namespace),
+            encode(key)
+        );
+        let session_id = session_id_for(&opts.workspace);
+        let state_dir = opts
+            .state_dir
+            .clone()
+            .unwrap_or_else(|| opts.work_dir.join(".ws"));
+        AgentHost(Arc::new(Inner {
+            http: reqwest::Client::new(),
+            base,
+            marker: opts.copilot_home.join("workspaces-session-started"),
+            events_file: opts
+                .copilot_home
+                .join("session-state")
+                .join(&session_id)
+                .join("events.jsonl"),
+            offset_file: state_dir.join("events-offset"),
+            legacy_offset_file: opts.copilot_home.join("workspaces-events-offset"),
+            current_file: state_dir.join("current.json"),
+            state_dir,
+            session_id,
+            opts,
+        }))
+    }
+
+    fn log(&self, line: &str) {
+        (self.0.opts.log)(line)
+    }
+
+    fn write_state(&self, file: &Path, content: &str) {
+        let _ = std::fs::create_dir_all(&self.0.state_dir);
+        if let Err(e) = std::fs::write(file, content) {
+            self.log(&format!("writing {} failed ({e})", file.display()));
+        }
+    }
+
+    fn read_current(&self) -> Option<String> {
+        let raw = std::fs::read_to_string(&self.0.current_file).ok()?;
+        let v: Value = serde_json::from_str(&raw).ok()?;
+        v.get("messageId")?.as_str().map(str::to_owned)
+    }
+
+    fn request(&self, method: reqwest::Method, path: &str) -> reqwest::RequestBuilder {
+        self.0
+            .http
+            .request(method, format!("{}{path}", self.0.base))
+            .header("authorization", format!("Bearer {}", self.0.opts.token))
+    }
+
+    /// Runs the agent for one prompt. Copilot CLI resumes the same session across turns.
+    async fn run_agent(&self, text: &str, mut env: EnvChanges) -> Outcome {
+        let o = &self.0.opts;
+        if let Some(cmd) = &o.agent_cmd {
+            env.push((
+                "WORKSPACES_SESSION_ID".into(),
+                Some(self.0.session_id.clone()),
+            ));
+            env.push((
+                "COPILOT_HOME".into(),
+                Some(o.copilot_home.to_string_lossy().into_owned()),
+            ));
+            let args = ["-c", cmd, "agent", text].map(String::from);
+            return run("sh", &args, &o.work_dir, &o.base_env, &env).await;
+        }
+        let started = self.0.marker.exists();
+        let mut args: Vec<String> = [
+            "-p",
+            text,
+            "--allow-all",
+            "--no-ask-user",
+            "--no-auto-update",
+            "--silent",
+        ]
+        .map(String::from)
+        .into();
+        if started {
+            // --resume takes an optional value, so attach it.
+            args.push(format!("--resume={}", self.0.session_id));
+        } else {
+            args.extend(["--session-id".into(), self.0.session_id.clone()]);
+        }
+        let outcome = run("copilot", &args, &o.work_dir, &o.base_env, &env).await;
+        if !started && outcome.exit_code == 0 {
+            let _ = std::fs::create_dir_all(&o.copilot_home);
+            let _ = std::fs::write(&self.0.marker, &self.0.session_id);
+        }
+        outcome
+    }
+
+    async fn next(&self) -> Res<Option<Value>> {
+        let send = self
+            .request(
+                reqwest::Method::GET,
+                &format!("/messages/next?wait={}", self.0.opts.wait_seconds),
+            )
+            .send();
+        let res = tokio::select! {
+            r = send => r.map_err(|e| e.to_string())?,
+            _ = self.0.opts.stop.wait() => return Err("aborted".into()),
+        };
+        if res.status() == 204 {
+            return Ok(None);
+        }
+        if !res.status().is_success() {
+            return Err(failure("next", res).await);
+        }
+        res.json().await.map(Some).map_err(|e| e.to_string())
+    }
+
+    /// `Ok` once the service has the result (or has refused it for good).
+    async fn report(&self, id: &str, result: &Value) -> Res<()> {
+        let res = self
+            .request(
+                reqwest::Method::POST,
+                &format!("/messages/{}/result", encode(id)),
+            )
+            .header("content-type", "application/json")
+            .body(result.to_string())
+            .send()
+            .await
+            .map_err(|e| e.to_string())?;
+        // 409: the service already finished it differently (e.g. failed it as lost); nothing to do.
+        if res.status() == 409 {
+            let text = res.text().await.unwrap_or_default();
+            self.log(&format!("message {id}: result dropped ({text})"));
+            return Ok(());
+        }
+        if !res.status().is_success() {
+            return Err(failure("result", res).await);
+        }
+        Ok(())
+    }
+
+    /// The message's GitHub App token, or `None` when the namespace has no app (404).
+    async fn github_token(&self, id: &str) -> Res<Option<String>> {
+        let res = self
+            .request(
+                reqwest::Method::GET,
+                &format!("/messages/{}/github-token", encode(id)),
+            )
+            .send()
+            .await
+            .map_err(|e| e.to_string())?;
+        if res.status() == 404 {
+            return Ok(None);
+        }
+        if !res.status().is_success() {
+            return Err(failure("github-token", res).await);
+        }
+        let body: Value = res.json().await.map_err(|e| e.to_string())?;
+        match body.get("token").and_then(Value::as_str) {
+            Some(t) if !t.is_empty() => Ok(Some(t.to_owned())),
+            _ => Err("github-token: no token in response".into()),
+        }
+    }
+
+    /// Refreshes the token file until `stop`, backing off on failure.
+    async fn keep_fresh(&self, id: &str, dir: &Path, stop: &Stop) {
+        let o = &self.0.opts;
+        let (mut delay, mut backoff) = (o.token_refresh, o.token_retry);
+        loop {
+            stop.sleep(delay).await;
+            if stop.is_set() {
+                return;
+            }
+            match self.github_token(id).await {
+                Ok(token) => {
+                    if let Some(token) = token {
+                        refresh_token(dir, &token);
+                    }
+                    (delay, backoff) = (o.token_refresh, o.token_retry);
+                }
+                Err(e) => {
+                    self.log(&format!(
+                        "github token refresh failed ({e}); retrying in {}ms",
+                        backoff.as_millis()
+                    ));
+                    delay = backoff;
+                    backoff = (backoff * 2).min(TOKEN_RETRY_MAX);
+                }
+            }
+        }
+    }
+
+    async fn heartbeat(&self, id: &str) -> Res<()> {
+        let res = self
+            .request(
+                reqwest::Method::POST,
+                &format!("/messages/{}/heartbeat", encode(id)),
+            )
+            .send()
+            .await
+            .map_err(|e| e.to_string())?;
+        if !res.status().is_success() {
+            return Err(failure("heartbeat", res).await);
+        }
+        Ok(())
+    }
+
+    fn read_offset(&self) -> u64 {
+        let file = if self.0.offset_file.exists() {
+            &self.0.offset_file
+        } else {
+            &self.0.legacy_offset_file
+        };
+        std::fs::read_to_string(file).map_or(0, |s| parse_offset(&s))
+    }
+
+    /// Reads from `offset` until the buffer holds a complete line (or the file ends).
+    fn read_chunk(&self, offset: u64, size: u64) -> std::io::Result<(Vec<u8>, Option<usize>)> {
+        use std::io::{Read, Seek, SeekFrom};
+        let mut file = std::fs::File::open(&self.0.events_file)?;
+        let mut want = CHUNK;
+        loop {
+            let len = want.min(size - offset);
+            let mut buf = vec![0; len as usize];
+            file.seek(SeekFrom::Start(offset))?;
+            let mut read = 0;
+            while read < buf.len() {
+                match file.read(&mut buf[read..])? {
+                    0 => break,
+                    n => read += n,
+                }
+            }
+            let end = buf.iter().rposition(|b| *b == b'\n');
+            if end.is_some() || offset + len >= size {
+                return Ok((buf, end));
+            }
+            want *= 2;
+        }
+    }
+
+    /// Posts new complete lines of the session log (≤ ~1 MB per post), tracking the byte offset on disk.
+    async fn ship_events(&self) -> Res<()> {
+        let mut offset = self.read_offset();
+        loop {
+            let Ok(meta) = std::fs::metadata(&self.0.events_file) else {
+                return Ok(());
+            };
+            let size = meta.len();
+            if size < offset {
+                offset = 0;
+            }
+            if size == offset {
+                return Ok(());
+            }
+            let (buf, end) = self.read_chunk(offset, size).map_err(|e| e.to_string())?;
+            let Some(end) = end else {
+                return Ok(());
+            };
+            let text = String::from_utf8_lossy(&buf[..end]);
+            let lines: Vec<&str> = text.split('\n').filter(|l| !l.trim().is_empty()).collect();
+            let res = self
+                .request(reqwest::Method::POST, "/events")
+                .header("content-type", "application/json")
+                .body(json!({"offset": offset, "lines": lines}).to_string())
+                .send()
+                .await
+                .map_err(|e| e.to_string())?;
+            if !res.status().is_success() {
+                return Err(failure("events", res).await);
+            }
+            offset += end as u64 + 1;
+            self.write_state(&self.0.offset_file, &offset.to_string());
+        }
+    }
+
+    /// Retries `f` with exponential backoff until it succeeds or the host stops.
+    async fn retry<T, F, Fut>(&self, what: &str, f: F) -> Option<T>
+    where
+        F: Fn() -> Fut,
+        Fut: std::future::Future<Output = Res<T>>,
+    {
+        let stop = &self.0.opts.stop;
+        let mut attempt = 0u32;
+        while !stop.is_set() {
+            match f().await {
+                Ok(v) => return Some(v),
+                Err(e) => {
+                    if stop.is_set() {
+                        break;
+                    }
+                    let delay = 500u64.saturating_mul(1 << attempt.min(16)).min(30_000);
+                    self.log(&format!("{what} failed ({e}); retrying in {delay}ms"));
+                    stop.sleep(Duration::from_millis(delay)).await;
+                    attempt += 1;
+                }
+            }
+        }
+        None
+    }
+
+    /// Handles at most one message. Returns whether one was handled.
+    pub async fn step(&self) -> bool {
+        let Some(Some(message)) = self.retry("poll", || self.next()).await else {
+            return false;
+        };
+        let id = message
+            .get("id")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned();
+        let text = message
+            .get("text")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned();
+        if self.read_current().as_deref() == Some(id.as_str()) {
+            // Re-delivered after this host restarted mid-turn: the agent died with the old process.
+            self.log(&format!("message {id}: lost in a restart"));
+            self.retry("events", || self.ship_events()).await;
+            let result = json!({"error": RESTARTED_ERROR});
+            if self
+                .retry("report", || self.report(&id, &result))
+                .await
+                .is_some()
+            {
+                let _ = std::fs::remove_file(&self.0.current_file);
+            }
+            return true;
+        }
+        self.write_state(&self.0.current_file, &json!({"messageId": id}).to_string());
+        self.log(&format!("message {id}: running"));
+
+        let turn = Stop::default();
+        let beat = {
+            let (host, id, turn) = (self.clone(), id.clone(), turn.clone());
+            tokio::spawn(async move {
+                loop {
+                    turn.sleep(host.0.opts.heartbeat).await;
+                    if turn.is_set() {
+                        return;
+                    }
+                    let (host, id) = (host.clone(), id.clone());
+                    tokio::spawn(async move {
+                        if let Err(e) = host.heartbeat(&id).await {
+                            host.log(&format!("heartbeat failed ({e})"));
+                        }
+                    });
+                }
+            })
+        };
+        // Ships are never interrupted, so waiting on this task waits for one in flight.
+        let shipper = {
+            let (host, turn) = (self.clone(), turn.clone());
+            tokio::spawn(async move {
+                loop {
+                    turn.sleep(host.0.opts.ship_interval).await;
+                    if turn.is_set() {
+                        return;
+                    }
+                    if let Err(e) = host.ship_events().await {
+                        host.log(&format!("events failed ({e})"));
+                    }
+                }
+            })
+        };
+
+        let o = &self.0.opts;
+        let credentials = o
+            .credentials_dir
+            .clone()
+            .unwrap_or_else(|| o.copilot_home.join("workspaces-credentials"))
+            .join(&id);
+        let refresh = Stop::default();
+        let outcome = match self.github_token(&id).await {
+            Ok(token) => {
+                let env = match token {
+                    Some(token) => {
+                        let path = o
+                            .base_env
+                            .iter()
+                            .find(|(k, _)| k == "PATH")
+                            .map_or("", |(_, v)| v.as_str());
+                        match write_credentials(&credentials, &token, path) {
+                            Ok(env) => {
+                                let (host, id, dir, refresh) = (
+                                    self.clone(),
+                                    id.clone(),
+                                    credentials.clone(),
+                                    refresh.clone(),
+                                );
+                                tokio::spawn(
+                                    async move { host.keep_fresh(&id, &dir, &refresh).await },
+                                );
+                                Ok(env)
+                            }
+                            Err(e) => Err(e.to_string()),
+                        }
+                    }
+                    None => Ok(vec![]),
+                };
+                match env {
+                    Ok(env) => self.run_agent(&text, env).await,
+                    Err(e) => Outcome {
+                        exit_code: 1,
+                        stdout: String::new(),
+                        stderr: e,
+                    },
+                }
+            }
+            Err(e) => Outcome {
+                exit_code: 1,
+                stdout: String::new(),
+                stderr: e,
+            },
+        };
+        refresh.trigger();
+        let _ = std::fs::remove_dir_all(&credentials);
+        turn.trigger();
+        let _ = beat.await;
+        let _ = shipper.await;
+        self.retry("events", || self.ship_events()).await;
+        let result = if outcome.exit_code == 0 {
+            json!({"answer": outcome.stdout})
+        } else {
+            json!({"error": format!("exit {}: {}", outcome.exit_code, tail(&outcome.stderr, TAIL))})
+        };
+        if self
+            .retry("report", || self.report(&id, &result))
+            .await
+            .is_some()
+        {
+            let _ = std::fs::remove_file(&self.0.current_file);
+        }
+        let done = if outcome.exit_code == 0 {
+            "done"
+        } else {
+            "failed"
+        };
+        self.log(&format!("message {id}: {done}"));
+        true
+    }
+
+    pub async fn run(&self) {
+        while !self.0.opts.stop.is_set() {
+            self.step().await;
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "host_tests.rs"]
+mod tests;

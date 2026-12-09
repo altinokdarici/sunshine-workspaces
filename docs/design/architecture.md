@@ -62,11 +62,11 @@ split out later if needed.
 Compute abstraction. Gives Workspaces a durable box without exposing the
 backend.
 
-**Implemented today:** a `BoxRuntime` interface (`@workspaces/box`) with
-`create`, `hibernate`, `resume` and `destroy`. Each box type is its own package that exports
-a runtime factory and a zod schema for its settings; the server's config
+**Implemented today:** a `BoxRuntime` interface (`ws-box`, `crates/box`) with
+`create`, `hibernate`, `resume` and `destroy`. Each box type is its own crate that exports
+a runtime factory and a parser for its settings; the server's config
 validates each namespace's `box` against them. Types today: `docker`
-(`@workspaces/box-docker`: a `sleep infinity` container labelled
+(`ws-box-docker`: a `sleep infinity` container labelled
 `workspaces.managed=true`, `workspaces.namespace` and `workspaces.key`; only
 labelled containers are ever removed) and `fake` (in memory, for tests and
 dev). A workspace stores the box settings it was created with, so it is
@@ -91,8 +91,8 @@ It knows nothing about messages, agents or callers' domains.
 
 ### 4. Agent Host (in the box)
 
-**Implemented today (slice 1).** `packages/agent-host` is a small Node program,
-bundled into the default image (`images/default`). It **pulls** work. The
+**Implemented today (slice 1).** `crates/agent-host` is a small static Rust binary,
+copied into the default image (`images/default`). It **pulls** work. The
 service never execs into the box for messages; it only creates and destroys
 boxes through `BoxRuntime`.
 

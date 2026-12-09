@@ -5,33 +5,6 @@
       "path": "packages/contract"
     },
     {
-      "path": "packages/core"
-    },
-    {
-      "path": "packages/store"
-    },
-    {
-      "path": "packages/store-sqlite"
-    },
-    {
-      "path": "packages/telemetry"
-    },
-    {
-      "path": "packages/box"
-    },
-    {
-      "path": "packages/box-docker"
-    },
-    {
-      "path": "packages/box-aca"
-    },
-    {
-      "path": "packages/agent-host"
-    },
-    {
-      "path": "apps/server"
-    },
-    {
       "path": "apps/web"
     }
   ]

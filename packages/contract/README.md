@@ -1,6 +1,6 @@
 # @workspaces/contract
 
-Wire schemas (zod) and types shared by the server, the web UI, core and clients. Defines the shape of the public API.
+Wire schemas (zod) and types for the public API, used by the web UI and TypeScript clients. The service is Rust (`crates/server`); its request validation (`crates/server/src/zod.rs`) reproduces these schemas and zod's error output, so the API stays byte-compatible. Change both together.
 
 ## Boundaries
 

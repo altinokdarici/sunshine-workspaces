@@ -1,0 +1,621 @@
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use axum::body::Body;
+use axum::http::Request;
+use http_body_util::BodyExt;
+use serde_json::{json, Value};
+use tower::ServiceExt;
+use ws_box::{fake_runtime, BoxRuntime, BoxSettings, FakeRuntime};
+use ws_core::{create_core, CoreDeps, NamespaceDef};
+
+use super::*;
+
+struct Res {
+    status: u16,
+    headers: HeaderMap,
+    body: String,
+}
+
+impl Res {
+    fn json(&self) -> Value {
+        serde_json::from_str(&self.body).unwrap_or(Value::Null)
+    }
+}
+
+async fn send(
+    app: &Router,
+    method: &str,
+    path: &str,
+    body: Option<Value>,
+    token: Option<&str>,
+) -> Res {
+    let mut req = Request::builder()
+        .method(method)
+        .uri(path)
+        .header("content-type", "application/json");
+    if let Some(t) = token {
+        req = req.header("authorization", format!("Bearer {t}"));
+    }
+    let body = body.map_or(Body::empty(), |b| Body::from(b.to_string()));
+    let res = app.clone().oneshot(req.body(body).unwrap()).await.unwrap();
+    let status = res.status().as_u16();
+    let headers = res.headers().clone();
+    let bytes = res.into_body().collect().await.unwrap().to_bytes();
+    Res {
+        status,
+        headers,
+        body: String::from_utf8_lossy(&bytes).into_owned(),
+    }
+}
+
+async fn get(app: &Router, path: &str) -> Res {
+    send(app, "GET", path, None, None).await
+}
+
+async fn post(app: &Router, path: &str, body: Option<Value>) -> Res {
+    send(app, "POST", path, body, None).await
+}
+
+fn make() -> Router {
+    let namespaces = ["team-a", "team-b"]
+        .into_iter()
+        .map(|name| {
+            let mut d = NamespaceDef::new(name, BoxSettings::new("fake", "fake"));
+            d.labels
+                .insert("team".into(), name[name.len() - 1..].into());
+            d
+        })
+        .collect();
+    let core = create_core(CoreDeps {
+        namespaces,
+        ..Default::default()
+    });
+    build_app(AppState::new(Arc::new(core)), false)
+}
+
+/// Asserts every field in `expected` is in `actual`, recursively (`toMatchObject`).
+fn matches(actual: &Value, expected: &Value) {
+    match (actual, expected) {
+        (Value::Object(a), Value::Object(e)) => {
+            for (k, v) in e {
+                matches(
+                    a.get(k)
+                        .unwrap_or_else(|| panic!("missing {k} in {actual}")),
+                    v,
+                );
+            }
+        }
+        (Value::Array(a), Value::Array(e)) => {
+            assert_eq!(a.len(), e.len(), "{actual}");
+            a.iter().zip(e).for_each(|(a, e)| matches(a, e));
+        }
+        _ => assert_eq!(actual, expected),
+    }
+}
+
+#[tokio::test]
+async fn get_namespace_returns_the_declared_namespace() {
+    let res = get(&make(), "/api/v1/namespaces/team-a").await;
+    assert_eq!(res.status, 200);
+    assert_eq!(res.headers["content-type"], "application/json");
+    assert_eq!(
+        res.body,
+        r#"{"name":"team-a","labels":{"team":"a"},"defaultTtl":"P14D","idleTimeout":"PT15M","box":{"type":"fake","image":"fake"},"githubApp":false,"workspaceCount":0}"#
+    );
+}
+
+#[tokio::test]
+async fn get_namespace_returns_404_when_undeclared() {
+    let res = get(&make(), "/api/v1/namespaces/missing").await;
+    assert_eq!(res.status, 404);
+    assert_eq!(res.headers["content-type"], "application/problem+json");
+    assert_eq!(
+        res.body,
+        r#"{"type":"about:blank","title":"NotFound","status":404,"detail":"Namespace 'missing' not found"}"#
+    );
+}
+
+#[tokio::test]
+async fn lists_namespaces_with_a_cursor() {
+    let res = get(&make(), "/api/v1/namespaces?limit=1").await;
+    matches(
+        &res.json(),
+        &json!({"items": [{"name": "team-a"}], "nextCursor": "team-a"}),
+    );
+}
+
+#[tokio::test]
+async fn returns_400_for_an_invalid_limit() {
+    let res = get(&make(), "/api/v1/namespaces?limit=0").await;
+    assert_eq!(res.status, 400);
+    assert_eq!(
+        res.json(),
+        json!({"type": "about:blank", "title": "Invalid", "status": 400, "detail": "[\n  {\n    \"origin\": \"number\",\n    \"code\": \"too_small\",\n    \"minimum\": 1,\n    \"inclusive\": true,\n    \"path\": [\n      \"limit\"\n    ],\n    \"message\": \"Too small: expected number to be >=1\"\n  }\n]"})
+    );
+}
+
+#[tokio::test]
+async fn does_not_allow_creating_namespaces() {
+    let res = post(&make(), "/api/v1/namespaces/new", None).await;
+    assert_eq!(res.status, 404);
+    assert_eq!(res.body, "404 Not Found");
+}
+
+#[tokio::test]
+async fn creates_a_workspace() {
+    let res = post(
+        &make(),
+        "/api/v1/namespaces/team-a/workspaces/gh:1:pr:42",
+        Some(json!({"ttl": "P1D"})),
+    )
+    .await;
+    assert_eq!(res.status, 201);
+    matches(
+        &res.json(),
+        &json!({"key": "gh:1:pr:42", "state": "ready", "ttl": "P1D"}),
+    );
+}
+
+#[tokio::test]
+async fn create_returns_404_409_and_400() {
+    let app = make();
+    assert_eq!(
+        post(&app, "/api/v1/namespaces/missing/workspaces/w", None)
+            .await
+            .status,
+        404
+    );
+    post(&app, "/api/v1/namespaces/team-a/workspaces/w", None).await;
+    assert_eq!(
+        post(&app, "/api/v1/namespaces/team-a/workspaces/w", None)
+            .await
+            .status,
+        409
+    );
+    let bad = post(
+        &app,
+        "/api/v1/namespaces/team-a/workspaces/x",
+        Some(json!({"ttl": "14 days"})),
+    )
+    .await;
+    assert_eq!(bad.status, 400);
+    let bad_key = post(&app, "/api/v1/namespaces/team-a/workspaces/a%20b", None).await;
+    assert_eq!(bad_key.json()["detail"], "Invalid workspace key");
+}
+
+#[tokio::test]
+async fn gets_a_workspace_or_404() {
+    let app = make();
+    assert_eq!(
+        get(&app, "/api/v1/namespaces/team-a/workspaces/w")
+            .await
+            .status,
+        404
+    );
+    post(&app, "/api/v1/namespaces/team-a/workspaces/w", None).await;
+    let res = get(&app, "/api/v1/namespaces/team-a/workspaces/w").await;
+    assert_eq!(res.status, 200);
+    matches(&res.json(), &json!({"key": "w", "state": "ready"}));
+}
+
+#[tokio::test]
+async fn lists_summaries_with_filters() {
+    let app = make();
+    post(
+        &app,
+        "/api/v1/namespaces/team-a/workspaces/a",
+        Some(json!({"labels": {"env": "dev"}})),
+    )
+    .await;
+    post(
+        &app,
+        "/api/v1/namespaces/team-a/workspaces/b",
+        Some(json!({"labels": {"env": "prod"}})),
+    )
+    .await;
+    let res = get(&app, "/api/v1/namespaces/team-a/workspaces?label=env%3Ddev").await;
+    assert_eq!(res.status, 200);
+    let body = res.json();
+    assert_eq!(body.as_object().unwrap().len(), 1);
+    assert_eq!(body["items"].as_array().unwrap().len(), 1);
+    assert_eq!(body["items"][0]["key"], "a");
+    assert!(body["items"][0].get("image").is_none());
+    assert_eq!(
+        get(&app, "/api/v1/namespaces/team-a/workspaces?limit=201")
+            .await
+            .status,
+        400
+    );
+}
+
+#[tokio::test]
+async fn updates_a_workspace_or_404() {
+    let app = make();
+    assert_eq!(
+        send(
+            &app,
+            "PUT",
+            "/api/v1/namespaces/team-a/workspaces/w",
+            Some(json!({})),
+            None
+        )
+        .await
+        .status,
+        404
+    );
+    post(&app, "/api/v1/namespaces/team-a/workspaces/w", None).await;
+    let res = send(
+        &app,
+        "PUT",
+        "/api/v1/namespaces/team-a/workspaces/w",
+        Some(json!({"ttl": "PT1H"})),
+        None,
+    )
+    .await;
+    assert_eq!(res.status, 200);
+    matches(&res.json(), &json!({"ttl": "PT1H"}));
+}
+
+#[tokio::test]
+async fn hibernate_returns_202_and_resume_404s_for_unknown_keys() {
+    let app = make();
+    post(
+        &app,
+        "/api/v1/namespaces/team-a/workspaces/w",
+        Some(json!({})),
+    )
+    .await;
+    let h = post(
+        &app,
+        "/api/v1/namespaces/team-a/workspaces/w/hibernate",
+        None,
+    )
+    .await;
+    assert_eq!(h.status, 202);
+    matches(&h.json(), &json!({"state": "hibernating"}));
+    assert_eq!(
+        post(
+            &app,
+            "/api/v1/namespaces/team-a/workspaces/nope/resume",
+            None
+        )
+        .await
+        .status,
+        404
+    );
+}
+
+#[tokio::test]
+async fn returns_workspace_metrics() {
+    let app = make();
+    post(
+        &app,
+        "/api/v1/namespaces/team-a/workspaces/w",
+        Some(json!({})),
+    )
+    .await;
+    let res = get(&app, "/api/v1/namespaces/team-a/workspaces/w/metrics").await;
+    assert_eq!(res.status, 200);
+    matches(
+        &res.json(),
+        &json!({"totals": {"messages": 0}, "lifecycle": {"state": "running", "create": {"count": 1}}}),
+    );
+    assert_eq!(
+        get(&app, "/api/v1/namespaces/team-a/workspaces/nope/metrics")
+            .await
+            .status,
+        404
+    );
+}
+
+#[tokio::test]
+async fn rolls_up_namespace_metrics() {
+    let app = make();
+    post(
+        &app,
+        "/api/v1/namespaces/team-a/workspaces/w",
+        Some(json!({})),
+    )
+    .await;
+    let res = get(&app, "/api/v1/namespaces/team-a/metrics?days=7").await;
+    assert_eq!(res.status, 200);
+    let body = res.json();
+    matches(
+        &body,
+        &json!({"range": {"days": 7}, "workspaces": {"total": 1}, "totals": {"messages": 0}}),
+    );
+    assert_eq!(body["daily"].as_array().unwrap().len(), 7);
+    let bad = get(&app, "/api/v1/namespaces/team-a/metrics?days=12").await;
+    assert_eq!(bad.status, 400);
+    assert_eq!(bad.json()["detail"], "days must be 7, 30 or 90");
+    assert_eq!(
+        get(&app, "/api/v1/namespaces/nope/metrics").await.status,
+        404
+    );
+}
+
+#[tokio::test]
+async fn delete_returns_204_then_404() {
+    let app = make();
+    post(&app, "/api/v1/namespaces/team-a/workspaces/w", None).await;
+    let res = send(
+        &app,
+        "DELETE",
+        "/api/v1/namespaces/team-a/workspaces/w",
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(res.status, 204);
+    assert_eq!(res.headers["content-type"], "text/plain; charset=UTF-8");
+    assert_eq!(
+        send(
+            &app,
+            "DELETE",
+            "/api/v1/namespaces/team-a/workspaces/w",
+            None,
+            None
+        )
+        .await
+        .status,
+        404
+    );
+}
+
+#[tokio::test]
+async fn unknown_api_paths_404_and_other_paths_serve_the_web_ui() {
+    let app = make();
+    let res = get(&app, "/api/v1/nope").await;
+    assert_eq!((res.status, res.body.as_str()), (404, "404 Not Found"));
+    assert_eq!(res.headers["content-type"], "text/plain; charset=UTF-8");
+    // Without web assets, anything else is a 404 too.
+    assert_eq!(get(&app, "/workspaces/x").await.status, 404);
+}
+
+#[tokio::test]
+async fn serves_the_web_ui_from_a_directory_with_an_index_fallback() {
+    let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../target/test-tmp")
+        .join("web-test");
+    std::fs::create_dir_all(dir.join("static")).unwrap();
+    std::fs::write(dir.join("index.html"), "<html>ui</html>").unwrap();
+    std::fs::write(dir.join("static/app.js"), "x()").unwrap();
+    let core = create_core(CoreDeps::default());
+    let mut state = AppState::new(Arc::new(core));
+    state.web = Some(Web::Dir(dir));
+    let app = build_app(state, true);
+    let js = get(&app, "/static/app.js").await;
+    assert_eq!((js.status, js.body.as_str()), (200, "x()"));
+    assert_eq!(js.headers["content-type"], "text/javascript; charset=utf-8");
+    let page = get(&app, "/namespaces/default").await;
+    assert_eq!((page.status, page.body.as_str()), (200, "<html>ui</html>"));
+    assert_eq!(page.headers["content-type"], "text/html; charset=utf-8");
+    assert_eq!(get(&app, "/").await.body, "<html>ui</html>");
+    assert_eq!(post(&app, "/namespaces/default", None).await.status, 404);
+    assert_eq!(get(&app, "/internal/v1/nope").await.status, 404);
+}
+
+struct Setup {
+    app: Router,
+    internal: Router,
+    tokens: BTreeMap<String, String>,
+    envs: Vec<BTreeMap<String, String>>,
+}
+
+async fn setup() -> Setup {
+    let fake = Arc::new(fake_runtime());
+    let rt: Arc<dyn BoxRuntime> = fake.clone();
+    let mut box_env = BTreeMap::new();
+    box_env.insert("WORKSPACES_URL".to_string(), "http://svc".to_string());
+    let core = Arc::new(create_core(CoreDeps {
+        runtime_for: Some(Arc::new(move |_: &BoxSettings| Ok(rt.clone()))),
+        poll_interval_ms: Some(5),
+        box_env,
+        ..Default::default()
+    }));
+    let app = build_app(AppState::new(core.clone()), false);
+    let internal = build_internal_app(AppState::new(core));
+    post(&app, "/api/v1/namespaces/default/workspaces/w", None).await;
+    post(&app, "/api/v1/namespaces/default/workspaces/other", None).await;
+    let envs: Vec<_> = boxes(&fake).into_iter().map(|b| b.spec.env).collect();
+    let tokens = envs
+        .iter()
+        .map(|e| {
+            (
+                e["WORKSPACES_WORKSPACE"].clone(),
+                e["WORKSPACES_TOKEN"].clone(),
+            )
+        })
+        .collect();
+    Setup {
+        app,
+        internal,
+        tokens,
+        envs,
+    }
+}
+
+fn boxes(fake: &FakeRuntime) -> Vec<ws_box::FakeBox> {
+    fake.boxes().into_values().collect()
+}
+
+impl Setup {
+    async fn agent(&self, method: &str, path: &str, body: Option<Value>) -> Res {
+        let token = self.tokens["default/w"].clone();
+        self.agent_as(method, path, body, &token).await
+    }
+
+    async fn agent_as(&self, method: &str, path: &str, body: Option<Value>, token: &str) -> Res {
+        let url = format!("/internal/v1/namespaces/default/workspaces/w{path}");
+        send(&self.internal, method, &url, body, Some(token)).await
+    }
+}
+
+#[tokio::test]
+async fn passes_the_box_its_env() {
+    let s = setup().await;
+    let env = s
+        .envs
+        .iter()
+        .find(|e| e["WORKSPACES_WORKSPACE"] == "default/w")
+        .unwrap();
+    assert_eq!(env["WORKSPACES_URL"], "http://svc");
+    assert!(env["WORKSPACES_TOKEN"].len() >= 20);
+}
+
+#[tokio::test]
+async fn guards_github_token_with_the_box_token_and_404s_without_a_github_app() {
+    let s = setup().await;
+    let path = "/messages/m1/github-token";
+    assert_eq!(s.agent_as("GET", path, None, "wrong").await.status, 401);
+    let res = s.agent("GET", path, None).await;
+    assert_eq!(res.status, 404);
+    assert_eq!(res.headers["content-type"], "application/problem+json");
+}
+
+#[tokio::test]
+async fn queues_claims_and_completes_messages_in_order() {
+    let s = setup().await;
+    let first = post(
+        &s.app,
+        "/api/v1/namespaces/default/workspaces/w/messages",
+        Some(json!({"text": "one"})),
+    )
+    .await;
+    assert_eq!(first.status, 201);
+    matches(&first.json(), &json!({"text": "one", "status": "queued"}));
+    post(
+        &s.app,
+        "/api/v1/namespaces/default/workspaces/w/messages",
+        Some(json!({"text": "two"})),
+    )
+    .await;
+
+    let claimed = s.agent("GET", "/messages/next", None).await.json();
+    matches(&claimed, &json!({"text": "one", "status": "running"}));
+    let id = claimed["id"].as_str().unwrap().to_string();
+    // A restarted host gets the running message again.
+    matches(
+        &s.agent("GET", "/messages/next", None).await.json(),
+        &json!({"id": id}),
+    );
+    let done = s
+        .agent(
+            "POST",
+            &format!("/messages/{id}/result"),
+            Some(json!({"answer": "hi"})),
+        )
+        .await;
+    assert_eq!(done.status, 200);
+    let again = s
+        .agent(
+            "POST",
+            &format!("/messages/{id}/result"),
+            Some(json!({"answer": "again"})),
+        )
+        .await;
+    assert_eq!(again.status, 409);
+
+    let second = s.agent("GET", "/messages/next", None).await.json();
+    let id2 = second["id"].as_str().unwrap();
+    s.agent(
+        "POST",
+        &format!("/messages/{id2}/result"),
+        Some(json!({"error": "boom"})),
+    )
+    .await;
+
+    let list = get(&s.app, "/api/v1/namespaces/default/workspaces/w/messages")
+        .await
+        .json();
+    let items = list["items"].as_array().unwrap();
+    let statuses: Vec<_> = items
+        .iter()
+        .map(|m| m["status"].as_str().unwrap())
+        .collect();
+    assert_eq!(statuses, ["done", "failed"]);
+    matches(&items[0], &json!({"text": "one", "answer": "hi"}));
+    matches(&items[1], &json!({"text": "two", "error": "boom"}));
+}
+
+#[tokio::test]
+async fn returns_204_when_nothing_arrives_before_the_wait_ends() {
+    let s = setup().await;
+    let res = s.agent("GET", "/messages/next?wait=0", None).await;
+    assert_eq!(res.status, 204);
+    assert_eq!(
+        s.agent("GET", "/messages/next?wait=31", None).await.status,
+        400
+    );
+}
+
+#[tokio::test]
+async fn rejects_a_missing_token_or_another_workspaces_token() {
+    let s = setup().await;
+    assert_eq!(
+        s.agent_as("GET", "/messages/next", None, "nope")
+            .await
+            .status,
+        401
+    );
+    let other = s.tokens["default/other"].clone();
+    assert_eq!(
+        s.agent_as("GET", "/messages/next", None, &other)
+            .await
+            .status,
+        401
+    );
+    // Unknown paths under a workspace are guarded too.
+    assert_eq!(s.agent_as("GET", "/nope", None, "nope").await.status, 401);
+    assert_eq!(s.agent("GET", "/nope", None).await.status, 404);
+}
+
+#[tokio::test]
+async fn validates_agent_bodies() {
+    let s = setup().await;
+    let res = s
+        .agent("POST", "/events", Some(json!({"offset": 0, "lines": [1]})))
+        .await;
+    assert_eq!(res.status, 400);
+    let ok = s
+        .agent(
+            "POST",
+            "/events",
+            Some(json!({"offset": 0, "lines": [r#"{"type":"user.message","data":{}}"#]})),
+        )
+        .await;
+    assert_eq!((ok.status, ok.body.as_str()), (200, r#"{"accepted":1}"#));
+    let bad = s
+        .agent(
+            "POST",
+            "/messages/x/result",
+            Some(json!({"answer": "a", "extra": 1})),
+        )
+        .await;
+    assert_eq!(bad.status, 400);
+}
+
+#[tokio::test]
+async fn deletes_messages_with_the_workspace() {
+    let s = setup().await;
+    post(
+        &s.app,
+        "/api/v1/namespaces/default/workspaces/w/messages",
+        Some(json!({"text": "one"})),
+    )
+    .await;
+    send(
+        &s.app,
+        "DELETE",
+        "/api/v1/namespaces/default/workspaces/w",
+        None,
+        None,
+    )
+    .await;
+    post(&s.app, "/api/v1/namespaces/default/workspaces/w", None).await;
+    let list = get(&s.app, "/api/v1/namespaces/default/workspaces/w/messages")
+        .await
+        .json();
+    assert_eq!(list["items"], json!([]));
+}

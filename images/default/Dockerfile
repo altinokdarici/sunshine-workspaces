@@ -1,5 +1,6 @@
 # Default box image: Copilot CLI, git, GitHub CLI (`gh`) plus the Workspaces agent host.
-# Build with `pnpm image:build` (the context is packages/agent-host/dist).
+# Build with `pnpm image:build` (the context holds the static musl `agent-host` binary).
+# Node stays: Copilot CLI runs on it.
 FROM node:24-slim
 
 ARG GH_VERSION=2.106.1
@@ -22,5 +23,5 @@ ENV COPILOT_HOME=/work/.copilot \
   COPILOT_AUTO_UPDATE=false
 
 WORKDIR /work
-COPY agent-host.mjs /opt/workspaces/agent-host.mjs
-CMD ["node", "/opt/workspaces/agent-host.mjs"]
+COPY --chmod=755 agent-host /opt/workspaces/agent-host
+CMD ["/opt/workspaces/agent-host"]

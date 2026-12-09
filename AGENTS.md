@@ -11,22 +11,24 @@ box and drives the agent. A web UI shows workspaces and their activity.
 
 ## Layout
 
-- `apps/server` — HTTP layer (Hono) around `@workspaces/core`. No business logic here.
+Service and agent host are Rust (cargo workspace in `crates/`); the web UI is TypeScript/React.
+
+- `crates/server` (`ws-server`) — HTTP layer (axum) around `ws-core`; also serves the web UI (embedded). No business logic here.
+- `crates/core` (`ws-core`) — all service logic. Transport-agnostic.
+- `crates/box` (`ws-box`) — `BoxRuntime` trait (create/hibernate/resume/destroy, capabilities), `BoxSettings`, and the in-memory `fake` box type used by core. No I/O.
+- `crates/box-docker` — `docker` box type: `BoxRuntime` on the local Docker Engine plus its settings parser. New box types are new crates.
+- `crates/box-aca` — `aca-sandbox` box type: `BoxRuntime` on Azure Container Apps sandboxes (memory snapshots) plus its settings parser.
+- `crates/store` — key-value `Backend` trait (get/batch/list with etags), an in-memory backend and a shared contract test suite. No I/O.
+- `crates/store-sqlite` — `Backend` on SQLite (rusqlite, bundled); the server's default.
+- `crates/telemetry` — optional OpenTelemetry export (OTLP) of requests, messages, box operations and metrics; off without `OTEL_EXPORTER_OTLP_ENDPOINT`.
+- `crates/agent-host` — runs inside each box; a static (musl) binary.
 - `apps/web` — web UI.
-- `packages/core` — all service logic. Transport-agnostic.
-- `packages/contract` — wire schemas shared by server, web and clients.
-- `packages/box` — `BoxRuntime` interface (create/exec/destroy), `BoxSettings`, and the in-memory `fake` box type used by core. No I/O.
-- `packages/box-docker` — `docker` box type: `BoxRuntime` on the local Docker Engine plus its settings schema. New box types are new packages.
-- `packages/box-aca` — `aca-sandbox` box type: `BoxRuntime` on Azure Container Apps sandboxes (memory snapshots) plus its settings schema.
-- `packages/store` — key-value `Backend` interface (get/batch/list with etags), an in-memory backend and a shared contract test suite. No I/O.
-- `packages/store-sqlite` — `Backend` on SQLite (`node:sqlite`); the server's default.
-- `packages/telemetry` — optional OpenTelemetry export (OTLP) of requests, messages, box operations and metrics; off without `OTEL_EXPORTER_OTLP_ENDPOINT`.
-- `packages/agent-host` — runs inside each box.
+- `packages/contract` — zod wire schemas used by the web UI. The server's request validation (`crates/server/src/zod.rs`) must match them; change both together.
 - `docs/design/*` — design docs. Source of truth; read before changing behavior.
 
 ## Package READMEs
 
-Every package has a `README.md` covering what it is, and its boundaries (what it must not do). Read it before changing the package; update it when any of these change. New packages must add one.
+Every crate and package has a `README.md` covering what it is, and its boundaries (what it must not do). Read it before changing the package; update it when any of these change. New packages must add one.
 
 ## Building features
 
@@ -50,17 +52,19 @@ keep communicating while work runs.
 
 ## Conventions
 
-- TypeScript, ESM, Node 24.
-- Factory functions and plain objects. No classes.
-- Core functions take `ctx` and return a `Result` with typed errors. Transports map errors to HTTP (problem+json).
-- Only `apps/server/src/main.ts` reads config (env and `workspaces.config.json`) and wires dependencies.
+- Rust (stable, edition 2021) for the service and agent host; TypeScript, ESM, Node 24 for the web.
+- Plain structs, traits and functions. No business logic in the server.
+- Core functions take `&Ctx` and return `CoreResult<T>` with a typed `ErrorKind`. Transports map errors to HTTP (problem+json).
+- Only `crates/server/src/main.rs` reads config (env and `workspaces.config.json`) and wires dependencies.
+- HTTP responses, store keys and the agent-host protocol are wire-compatible contracts; don't change them without updating `docs/design` and `packages/contract`.
 
 ## Dependencies
 
-- `typescript` is a dev dependency of every package, from the catalog.
-- A dependency used by more than one package goes in the pnpm catalog (`catalog:`). A dependency used by one package is pinned in that package.
+- Rust: shared dependency versions live in `[workspace.dependencies]` in the root `Cargo.toml`; crates use `{ workspace = true }`.
+- Web: `typescript` is a dev dependency of every package, from the catalog. A dependency used by more than one package goes in the pnpm catalog (`catalog:`); one used by one package is pinned there.
 
 ## Commands
 
-- `pnpm typecheck`, `pnpm lint`, `pnpm build`, `pnpm knip`.
-- `pnpm knip` must report nothing (strict: unused files, deps, exports, types). Fix findings instead of ignoring them. A new package or app works with knip automatically if its package.json declares its entry points (`exports`, `main`, `bin` or scripts).
+- `pnpm lint` (biome, `cargo fmt --check`, `cargo clippy -D warnings`), `pnpm typecheck`, `pnpm test` (vitest + `cargo test --workspace`), `pnpm build` (web + release server), `pnpm knip`.
+- `pnpm server` runs the server (`cargo run -p ws-server --bin workspaces-server`); `pnpm image:build` builds the musl agent host and the default box image.
+- `pnpm knip` must report nothing (strict: unused files, deps, exports, types). Fix findings instead of ignoring them.

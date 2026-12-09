@@ -1,0 +1,58 @@
+# ws-box-aca
+
+A `BoxRuntime` on [Azure Container Apps sandboxes](https://learn.microsoft.com/azure/container-apps/) (hardware-isolated microVMs with memory snapshots). `create_aca_runtime_from_settings(settings)` talks to one sandbox group's data plane (`https://management.<region>.azuredevcompute.io`, api-version `2026-02-01-preview`) through a small REST client over reqwest (`rest.rs`), with tokens for scope `https://dynamicsessions.io/.default`. Credentials (`credential.rs`): managed identity (`clientId` when set) via IMDS/`IDENTITY_ENDPOINT`, then `AZURE_CLIENT_ID`/`AZURE_TENANT_ID`/`AZURE_CLIENT_SECRET`, then `az account get-access-token` (e.g. `az login` locally). Every long-running operation is polled every 250 ms and aborted after 120 s.
+
+Capabilities: `snapshot: "memory"`.
+
+- **Create**: a sandbox from the configured disk image with labels `project=workspaces` and `workspaces-box=<box id>` (`<ns>-<key>` sanitized, ≤ 40 chars, plus an 8-hex hash), the configured size with a 10 Gi disk, and a lifecycle `autoDelete` backstop (`autoDeleteSeconds`, default 30 days). Then, through the files API (which writes as root): `1` to `/proc/sys/vm/overcommit_memory` (boxes have no swap) and `BoxSpec.env` as a shell-quoted env file at `/etc/workspaces/box.env` (mode 600). The sandbox's entrypoint waits for that file, sources it and `exec`s `command` (default `/opt/workspaces/agent-host`, the default image's CMD). Secrets never go in the sandbox's `environment` (readable by anyone with data-plane read), labels or command line.
+- **Hibernate**: a memory and disk snapshot named `<box id>-<base36 time><4 hex>` (≤ 63 chars), then the sandbox is deleted. Running processes, including the agent host, continue after resume.
+- **Resume**: checks the snapshot's name belongs to the box, deletes any stray sandbox of the box (from an earlier failed resume), creates a sandbox from the snapshot, writes `overcommit_memory` again and deletes the snapshot. The next hibernate makes a new one.
+- **Destroy**: lists the box's sandboxes by label, refuses if any carries labels that aren't ours, deletes them, then deletes every snapshot whose name starts with the box id. 404s count as done, so it is idempotent.
+
+Refs: `sandbox/<box id>/<sandbox id>` while running, `snapshot/<box id>/<snapshot id>` while hibernated.
+
+Exports `AcaBoxSettings` and its parser for namespace config:
+
+```json
+{
+  "type": "aca-sandbox",
+  "image": "myacr.azurecr.io/workspaces/default@sha256:…",
+  "subscription": "<subscription id>",
+  "resourceGroup": "my-rg",
+  "region": "westus2",
+  "sandboxGroup": "workspaces-boxes",
+  "cpu": "1",
+  "memory": "2Gi",
+  "clientId": "<managed identity client id, optional>",
+  "command": [
+    "/opt/workspaces/agent-host"
+  ],
+  "autoDeleteSeconds": 2592000
+}
+```
+
+- `image`: a disk image id in the group, or the `registry/repo@sha256:…` it was imported from (resolved once by listing the group's disk images for a `Ready` one).
+- `cpu`/`memory`: only `0.5`/`1Gi`, `1`/`2Gi` (default) and `2`/`4Gi`.
+
+Also exports `check_service_url(url)`: boxes pull work from the service, so their `WORKSPACES_URL` must be a public `https` URL (loopback allowed for tests). `create` refuses otherwise, and the server refuses to start when an `aca-sandbox` namespace exists and `WORKSPACES_INTERNAL_URL` isn't https.
+
+## Setup
+
+1. Register the preview resource provider and create a sandbox group (CLI or bicep, resource type `Microsoft.App/sandboxGroups`, preview), e.g. with the Azure CLI or a bicep template.
+2. Grant the service's identity (managed identity, or your user for local runs) **Container Apps SandboxGroup Data Owner** on the resource group or group.
+3. Build the box image for `linux/amd64` (e.g. `images/default`), push it to a registry, and import it into the group as a disk image (from `<registry>/<repo>@sha256:…` with registry credentials, about 90 s). Disk images belong to one group, so import per group. Groups may not pull from ACR with a managed identity; a short-lived, read-only, repository-scoped ACR token works. Wait for status `Ready`.
+4. Expose the service on a public https URL and set `WORKSPACES_INTERNAL_URL` to it. Sandbox egress goes through a platform proxy with its own CA, so tools in the image that bundle their own CA store must use the system one.
+5. Add a namespace with `"box": { "type": "aca-sandbox", … }`.
+
+## Limits and gotchas
+
+- Preview: the resource type and API version may change.
+- Exec in a sandbox is unprivileged; the files API runs as root. Exec isn't used by this runtime.
+- No swap: tools that reserve a lot of virtual memory crash without `overcommit_memory=1`, which is set after every create and resume.
+- Volumes are not used: a snapshot pins a mounted volume.
+- A memory snapshot keeps the box's in-memory secrets (env) as well as its disk.
+- Not live-tested yet; unit tests run against a fake `AcaClient` passed to `AcaRuntime::new`.
+
+## Boundaries
+
+Only touches sandboxes labelled `project=workspaces` and `workspaces-box=<box id>`, and snapshots named after the box id; ownership is checked before any delete. Never creates sandbox groups, disk images or role assignments. No reading config or env; settings are passed in.
