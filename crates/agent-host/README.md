@@ -1,6 +1,6 @@
 # ws-agent-host
 
-Runs inside each box (the default image's `CMD`). It long-polls the Workspaces Service internal API for the next message, runs the agent in `/work` and posts the result. Built as one static binary, `agent-host` (`x86_64-unknown-linux-musl`), copied to `/opt/workspaces/agent-host` by `images/default`.
+Runs inside each box (the default image's `CMD`). It long-polls the Workspaces Service internal API for the next message, runs the agent in `/work` and posts the result. Built as one static binary, `agent-host` (`x86_64-unknown-linux-musl`, `release-small` profile: opt-level z, fat LTO, panic=abort; mimalloc allocator), copied to `/opt/workspaces/agent-host` by `images/default`.
 
 - Env: `WORKSPACES_URL`, `WORKSPACES_TOKEN`, `WORKSPACES_WORKSPACE` (`<ns>/<key>`), optional `COPILOT_HOME` and `WORKSPACES_AGENT_CMD`.
 - Agent: `copilot -p <text> --allow-all --no-ask-user --no-auto-update --silent`. The first turn uses `--session-id <uuid derived from the workspace>` and later turns `--resume=<id>`. A marker file `$COPILOT_HOME/workspaces-session-started` records which. stdout becomes the answer; a non-zero exit becomes an error with the stderr tail.

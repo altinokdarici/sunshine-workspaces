@@ -20,6 +20,10 @@ use ws_server::{build_app, build_internal_app, AppState, Web};
 use ws_store::Backend;
 use ws_telemetry::{log, start_telemetry, Level, Telemetry, TelemetryOptions};
 
+#[cfg(target_env = "musl")]
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 fn env(name: &str) -> Option<String> {
     std::env::var(name).ok()
 }

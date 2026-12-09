@@ -19,5 +19,9 @@ serde_json.workspace = true
 sha2.workspace = true
 tokio.workspace = true
 
+# musl's allocator is slow under multithreaded load; glibc's is fine, so native builds skip the C build.
+[target.'cfg(target_env = "musl")'.dependencies]
+mimalloc.workspace = true
+
 [dev-dependencies]
 axum.workspace = true

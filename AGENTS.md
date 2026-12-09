@@ -65,6 +65,6 @@ keep communicating while work runs.
 
 ## Commands
 
-- `pnpm lint` (biome, `cargo fmt --check`, `cargo clippy -D warnings`), `pnpm typecheck`, `pnpm test` (vitest + `cargo test --workspace`), `pnpm build` (web + release server), `pnpm knip`.
-- `pnpm server` runs the server (`cargo run -p ws-server --bin workspaces-server`); `pnpm image:build` builds the musl agent host and the default box image.
+- `pnpm lint` (biome, `cargo fmt --check`, `cargo clippy -D warnings`), `pnpm typecheck`, `pnpm test` (vitest + `cargo test --workspace`), `pnpm build` (web + static musl release server), `pnpm knip`.
+- `pnpm server` runs the server (`cargo run -p ws-server --bin workspaces-server`); `pnpm server:build` builds the static musl server (`target/x86_64-unknown-linux-musl/release/workspaces-server`); `pnpm server:image` wraps it in `images/server` (FROM scratch); `pnpm image:build` builds the agent host with the size-optimized `release-small` profile and the default box image. On musl, both binaries use mimalloc.
 - `pnpm knip` must report nothing (strict: unused files, deps, exports, types). Fix findings instead of ignoring them.

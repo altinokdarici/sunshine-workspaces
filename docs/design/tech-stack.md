@@ -14,5 +14,5 @@ and React for the web UI. The wire contract is the zod schemas in
 | Box providers | One crate per box type behind `BoxRuntime`, picked per namespace in config: Docker and ACA sandboxes (`box-aca`) implemented; Azure VMs planned |
 | Agent Host | Static Rust binary (musl) polling the internal API; a Copilot CLI extension is planned |
 | Web UI | React + Rsbuild, embedded in and served by the service binary |
-| Local run | `pnpm build && ./target/release/workspaces-server` (single binary with the web UI embedded) |
+| Local run | `pnpm build && ./target/x86_64-unknown-linux-musl/release/workspaces-server` (single static binary with the web UI embedded; `images/server` ships it FROM scratch) |
 | Repo | cargo workspace (`crates/`) plus pnpm workspace (web, contract) |
