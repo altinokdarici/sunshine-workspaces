@@ -24,10 +24,11 @@
         "src/**/*.{ts,tsx}"
       ]
     },
-    "packages/*": {
+    "packages/contract": {
       "project": [
         "src/**/*.ts"
-      ]
+      ],
+      "includeEntryExports": false
     }
   }
 }

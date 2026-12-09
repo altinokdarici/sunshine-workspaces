@@ -7,13 +7,14 @@
     "node": ">=24"
   },
   "scripts": {
-    "build": "pnpm -r build",
+    "build": "pnpm -r build && cargo build --release -p ws-server",
     "typecheck": "tsc -b",
-    "lint": "biome check .",
-    "format": "biome format --write .",
-    "test": "vitest run",
+    "lint": "biome check . && cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings",
+    "format": "biome format --write . && cargo fmt --all",
+    "test": "vitest run && cargo test --workspace",
     "image:build": "cargo build --release --target x86_64-unknown-linux-musl -p ws-agent-host && mkdir -p target/image && cp target/x86_64-unknown-linux-musl/release/agent-host target/image/ && docker build -f images/default/Dockerfile -t workspaces/default:dev target/image",
-    "knip": "knip"
+    "knip": "knip",
+    "server": "cargo run -p ws-server --bin workspaces-server"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.9",

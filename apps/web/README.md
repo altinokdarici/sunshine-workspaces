@@ -5,7 +5,7 @@ Web UI for browsing namespaces and workspaces. React + Rsbuild (see `docs/design
 The server serves the built assets (`dist/public`) at `/`; client routes (`/`, `/w/:key`, `/namespaces`, `/n/:ns`) fall back to `index.html`.
 
 - `pnpm --filter @workspaces/web build` — bundle into `dist/public`.
-- `pnpm --filter @workspaces/web dev` — Rsbuild dev server; proxies `/api` to `WORKSPACES_API` (default `http://127.0.0.1:8080`). Run the server alongside (`WORKSPACES_BOX=fake pnpm --filter @workspaces/server start`).
+- `pnpm --filter @workspaces/web dev` — Rsbuild dev server; proxies `/api` to `WORKSPACES_API` (default `http://127.0.0.1:8080`). Run the server alongside (`WORKSPACES_BOX=fake pnpm server`, the Rust server in `crates/server`).
 
 Pages: workspace list (search, state filter, create, polling) and workspace detail (edit ttl/labels, delete, with Conversation and Metrics tabs: transcript plus composer, and usage plus box lifecycle from `GET …/metrics`; see `docs/design/telemetry.md`). Namespaces list (`/namespaces`: each namespace's workspace counts and usage) and namespace detail (`/n/:ns`: stats, daily trend, cost per workspace, models, tools, recent errors, config summary and workspaces, from `GET /namespaces/{ns}/metrics`); both take `?days=7|30|90` (default 30) and poll every 30 s while visible. Namespace via `?ns=`, picked from the namespaces declared in server config (read-only; no namespace create/edit UI).
 

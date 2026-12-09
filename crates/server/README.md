@@ -1,6 +1,8 @@
-# @workspaces/server
+# ws-server
 
-HTTP server for the Workspaces Service. A thin Hono layer around `@workspaces/core`: routes, request validation, mapping core errors to problem+json. `src/main.ts` is the composition root: it reads config and wires dependencies.
+HTTP server for the Workspaces Service, binary `workspaces-server`. A thin axum layer around `ws-core`: routes, request validation, mapping core errors to problem+json. `src/main.rs` is the composition root: it reads config and wires dependencies. Request validation errors reproduce zod's output byte for byte (`zod.rs`), so the web UI and `packages/contract` see the same shapes.
+
+Run with `pnpm server` (`cargo run -p ws-server --bin workspaces-server`). The release binary embeds the built web UI (`apps/web/dist/public`, via rust-embed), so it is a single-file distribution; build the web first (`pnpm -r build`).
 
 ## Config
 
@@ -16,7 +18,7 @@ HTTP server for the Workspaces Service. A thin Hono layer around `@workspaces/co
 - `WORKSPACES_REAPER_INTERVAL_MS` (30000): how often the reaper sweeps; it also sweeps once at startup and stops cleanly on SIGTERM/SIGINT. Before serving, the server backfills namespace metrics totals once for messages stored before they existed (a no-op afterwards).
 - `WORKSPACES_LOST_AFTER_MS` (120000): a running message with no heartbeat for this long is failed as lost.
 - `OTEL_EXPORTER_OTLP_ENDPOINT`: OTLP/HTTP endpoint (e.g. `http://localhost:4318`). When set, traces and metrics are exported there (see `docs/design/telemetry.md`); otherwise OpenTelemetry is off. `OTEL_SERVICE_NAME` (`workspaces`).
-- `WORKSPACES_WEB_ROOT` (`apps/web/dist/public`): built web UI, served at `/`. Paths outside `/api` that match no file fall back to `index.html` for client routing.
+- `WORKSPACES_WEB_ROOT`: when set, the web UI is served from this directory instead of the embedded copy, at `/`. Paths outside `/api` that match no file fall back to `index.html` for client routing.
 
 ## Namespaces config
 
@@ -40,7 +42,7 @@ Namespaces are declared in a JSON file and are read-only over the API (only `GET
 ```
 
 - Names match `^[a-z0-9][a-z0-9-]{0,62}$`; at least one is required.
-- `box.type` picks the box package; the other `box` fields are that package's settings, validated by its exported schema. `docker`: `image` (required), `socketPath` (default `/var/run/docker.sock`), `network` (Docker network mode, e.g. `host` when the bridge can't reach the service). `fake`: `image` (optional). `aca-sandbox`: see `packages/box-aca/README.md` (requires an https `WORKSPACES_INTERNAL_URL`). Namespaces on the same type and socket share one runtime.
+- `box.type` picks the box package; the other `box` fields are that package's settings, validated by its parser. `docker`: `image` (required), `socketPath` (default `/var/run/docker.sock`), `network` (Docker network mode, e.g. `host` when the bridge can't reach the service). `fake`: `image` (optional). `aca-sandbox`: see `crates/box-aca/README.md` (requires an https `WORKSPACES_INTERNAL_URL`). Namespaces on the same type and socket share one runtime.
 - `defaultTtl` (default `P14D`): ISO 8601 duration or shorthand `7d`, `12h`, `30m`, `45s`; used when a workspace is created without `ttl`.
 - `idleTimeout` (default `PT15M`): same formats; a ready workspace with no activity this long is hibernated by the reaper. `0` or `"never"` disables it.
 - `labels` (default `{}`).
@@ -59,7 +61,7 @@ Namespaces are declared in a JSON file and are read-only over the API (only `GET
 
   `privateKey` is `{"env": "VAR"}` (literal `\n` become newlines) or `{"file": "path"}` to a PEM; it is read once at startup and a missing key stops the server. `installation` is `{"owner": "..."}` (org, then user) or `{"id": 123}`. `organization_copilot_requests: read` is always added to `permissions`. The app needs that permission. Boxes fetch tokens from `GET /internal/v1/…/messages/{id}/github-token`.
 
-The file is validated with zod at startup; any error stops the server with a message listing each problem. Without the file, the server runs one `default` namespace on Docker `workspaces/default:dev` (or the fake box with `WORKSPACES_BOX=fake`).
+The file is validated at startup; any error stops the server with a message listing each problem. Without the file, the server runs one `default` namespace on Docker `workspaces/default:dev` (or the fake box with `WORKSPACES_BOX=fake`).
 
 Creating a workspace in an undeclared namespace returns `404`. Each workspace stores the box settings it was created with, so delete uses the right runtime even after config changes. Workspaces of a namespace removed from config stay in the store and can still be read, updated and deleted by key, but not listed or created.
 

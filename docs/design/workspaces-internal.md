@@ -14,9 +14,9 @@ How the Workspaces Service is built inside. For the components around it, see
     generation is planned). It also serves the Web UI.
   - **MCP** (planned): each tool calls the core directly.
   - **Later**: gRPC, or in-process calls for tests and the single executable.
-- **Core API**: plain TypeScript functions such as
-  `createWorkspace(ctx, key, input)` and `postMessage(ctx, key, msg)`. They
-  validate input with zod, scope everything to `ctx.namespace` and return
+- **Core API**: plain Rust functions such as
+  `workspaces.create(&ctx, key, input)` and `messages.post(&ctx, key, msg)`. They
+  validate input, scope everything to `ctx.namespace` and return
   typed errors (`NotFound`, `Conflict`, …). The core knows nothing about HTTP.
 - **Domain**: Namespaces (declared in config, read-only), Workspaces and
   the per-workspace Inbox (planned).
@@ -34,10 +34,10 @@ How the Workspaces Service is built inside. For the components around it, see
     fake), picked by the box settings stored on each workspace.
   - **Agent channel**: talks to the Agent Host inside the box.
 - **Store interface**: records, inbox and leases. Core maps records onto a
-  small key-value `Backend` (`@workspaces/store`): `get`, atomic
+  small key-value `Backend` (`ws-store`): `get`, atomic
   single-partition `batch` of puts/deletes with etag preconditions
   (`StoreConflict` on failure), and ordered prefix `list`. SQLite
-  (`@workspaces/store-sqlite`) and in-memory backends are implemented; hosted
+  (`ws-store-sqlite`) and in-memory backends are implemented; hosted
   backends (e.g. Postgres, Cosmos DB) are future work. Every backend must pass
   the shared contract suite. Workspaces and their messages are stored (partition
   `messages/<ns>/<key>`); namespaces come from config.
@@ -59,22 +59,22 @@ There is no auth for now. When auth is added, a `principal` field joins
 
 ## Composition
 
-`apps/server/src/main.ts` is the only place that reads config and env. It
+`crates/server/src/main.rs` is the only place that reads config and env. It
 builds everything once per process and passes each part only what it needs:
 
-```ts
-const namespaces = loadNamespaces();            // WORKSPACES_CONFIG, validated with zod
-const runtimeFor = (box) => ...;                // one runtime per box type (and Docker socket)
-const core = createCore({ namespaces, runtimeFor, store: createStore(openBackend()) });
-serve(createApp(core));
+```rust
+let namespaces = load_namespaces(&env)?;          // WORKSPACES_CONFIG, validated at startup
+let runtime_for = ...;                            // one runtime per box type (and Docker socket)
+let core = create_core(CoreDeps { namespaces, runtime_for, store: Store::new(backend), .. });
+serve(create_app(core));
 ```
 
 - `core` is created once per process and shared by all requests. Only `ctx`
   is per request.
 - Per-workspace state lives in the store, not in memory, so more processes
   can run side by side later.
-- Modules are factory functions returning plain objects, not classes.
-  Interfaces are TypeScript types, and test fakes are object literals.
+- Modules are plain structs built by constructor functions. Interfaces are
+  traits, and test fakes are small structs implementing them.
 
 ## Internal API (agent host)
 
@@ -108,9 +108,9 @@ Boxes call `/internal/v1/namespaces/{ns}/workspaces/{key}/…` with
 
 ## GitHub App tokens
 
-`core.github` (`packages/core/src/github.ts`) mints tokens for namespaces with
+`core.github` (`crates/core/src/github.rs`) mints tokens for namespaces with
 `copilot.githubApp`. It signs an RS256 app JWT (`iat` = now − 60 s, `exp` = now
-+ 9 min, `iss` = app id) with `node:crypto` and reuses it until 2 minutes
++ 9 min, `iss` = app id) with `jsonwebtoken` and reuses it until 2 minutes
 before expiry. With `installation.owner` it looks up the installation
 (`GET /orgs/{owner}/installation`, then `/users/{owner}/installation`), cached
 5 minutes; a missing installation is not cached. It mints with
@@ -222,7 +222,7 @@ when the current state began.
   including `current.json`) are in the container filesystem, so `--resume`
   continues the same conversation and an in-flight turn is still marked lost.
   Destroy removes the container.
-- **ACA sandbox** (`snapshot: "memory"`, `packages/box-aca`): hibernate is a
+- **ACA sandbox** (`snapshot: "memory"`, `crates/box-aca`): hibernate is a
   memory and disk snapshot, then the sandbox is deleted; resume creates a
   sandbox from the snapshot (processes, including the agent host, continue)
   and deletes the snapshot. Env, including the box token, goes in a root-only
@@ -268,13 +268,13 @@ once at startup; the server refuses to start on any error.
   activity before the reaper hibernates it.
 - `copilot.githubApp` (optional): `{appId, privateKey, installation,
   permissions?}`. `privateKey` is a reference, `{"env": "VAR"}` or
-  `{"file": "path"}`, resolved by `main.ts`; config never holds secrets.
+  `{"file": "path"}`, resolved by `main.rs`; config never holds secrets.
   `installation` is `{"owner": "org-or-user"}` or `{"id": 123}`. See
   "GitHub App tokens".
 - Without a config file the server runs one `default` namespace on Docker with
   `workspaces/default:dev` (or the fake box when `WORKSPACES_BOX=fake`).
 - Port, host, store and web root are environment variables; see
-  `apps/server/README.md`.
+  `crates/server/README.md`.
 
 Auth is left out for now. With no auth, the default host `127.0.0.1` keeps the
 service local to the machine.

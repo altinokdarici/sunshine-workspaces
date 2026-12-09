@@ -20,7 +20,7 @@ store; an external telemetry backend is optional and only for operators.
 
 When a message finishes (`messages.complete`, or the reaper failing it as
 lost), core reads the session lines between its turn marker and the next one
-and computes `usage` (`packages/core/src/usage.ts`). The agent host ships the
+and computes `usage` (`crates/core/src/usage.rs`). The agent host ships the
 last events before posting the result, so they are in by then. The claim
 records the session log's line count on the message (internal
 `sessionOffset`, never sent to clients) so the read starts near the marker.
@@ -122,8 +122,8 @@ message has usage yet. A missing value renders `—`, never `0`.
 
 Optional, for operators. Off unless `OTEL_EXPORTER_OTLP_ENDPOINT` is set
 (OTLP/HTTP, e.g. `http://localhost:4318`; `OTEL_SERVICE_NAME` defaults to
-`workspaces`). `packages/telemetry` starts the standard Node SDK there, and
-`apps/server/src/main.ts` wires it. Nothing reads telemetry back: the UI and
+`workspaces`). `crates/telemetry` starts the OpenTelemetry Rust SDK there, and
+`crates/server/src/main.rs` wires it. Nothing reads telemetry back: the UI and
 API use only the store. There is no OTLP relay and no Copilot OTel export;
 everything comes from the service itself and the stored session events.
 
@@ -135,12 +135,12 @@ observer errors are swallowed.
 **Spans**
 
 - `GET /api/v1/…/:key/metrics` and the other routes: one server span per
-  request on `/api` and `/internal`, named by Hono route.
+  request on `/api` and `/internal`, named by route.
 - `core.<group>.<fn>`: one span per core call made by the HTTP layer; a
   `{ ok: false }` result marks it as an error.
 - `message`: a root span per finished message, `createdAt → finishedAt`,
   with children `queue` (until claimed) and `run` (claimed → result). Under
-  `run`, `buildSpans` (`packages/core/src/spans.ts`) rebuilds operations from
+  `run`, `build_spans` (`crates/core/src/spans.rs`) rebuilds operations from
   event timestamps: `chat <model>` per `session.usage_record` (ending at the
   record, starting `duration` earlier), `execute_tool <name>` per tool call
   (failed when `success` is false or the exit code is non-zero), and
