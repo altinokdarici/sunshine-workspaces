@@ -9,8 +9,8 @@ Run with `pnpm server` (`cargo run -p ws-server --bin workspaces-server`). The r
 - `WORKSPACES_PORT` (8080), `WORKSPACES_HOST` (127.0.0.1).
 - `WORKSPACES_CONFIG` (`./workspaces.config.json`): namespaces file, see below.
 - `WORKSPACES_BOX`: only used when there is no config file: `docker` (default) or `fake` (in-memory, no Docker needed) for the fallback `default` namespace.
-- `WORKSPACES_STORE`: `sqlite` (default) or `memory` (lost on restart).
-- `WORKSPACES_DB_PATH` (`./data/workspaces.db`): SQLite file; its directory is created if missing.
+- `WORKSPACES_STORE`: `sqlite` (default) or `memory` (lost on restart). Picks both the state backend and the transcript (session log) store.
+- `WORKSPACES_DB_PATH` (`./data/workspaces.db`): SQLite file; its directory is created if missing. Session logs go to `transcripts/` next to it (in memory when the path is `:memory:`). Before serving, the server moves session logs stored in SQLite by older versions into those files once.
 - `WORKSPACES_INTERNAL_URL` (`http://host.docker.internal:<internal port>`): the service URL as boxes reach it, passed to each box as `WORKSPACES_URL`.
 - `WORKSPACES_INTERNAL_HOST`, `WORKSPACES_INTERNAL_PORT` (port + 1): when the host is set, the internal (agent host) API gets its own listener there, e.g. the docker0 address. Otherwise it shares the public listener.
 - `COPILOT_GITHUB_TOKEN`, `WORKSPACES_AGENT_CMD`: passed through to every box when set. Namespaces with `copilot.githubApp` use per-message GitHub App tokens instead; their agent host strips `COPILOT_GITHUB_TOKEN`.

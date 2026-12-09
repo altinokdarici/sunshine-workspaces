@@ -39,7 +39,7 @@ pub fn ns(name: &str) -> NamespaceDef {
 }
 
 pub fn memory() -> Store {
-    Store::new(Arc::new(ws_store::memory_store()))
+    Store::memory()
 }
 
 pub fn runtime_for(rt: Arc<dyn BoxRuntime>) -> RuntimeFor {

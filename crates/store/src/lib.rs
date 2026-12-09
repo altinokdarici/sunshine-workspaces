@@ -12,6 +12,12 @@ pub use serde_json::Value as Json;
 
 mod contract;
 pub mod js;
+mod transcript;
+mod transcript_contract;
+
+pub use transcript::{
+    check_lines, fill_page, memory_transcripts, MemoryTranscripts, TranscriptPage, TranscriptStore,
+};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Entry {

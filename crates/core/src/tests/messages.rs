@@ -85,6 +85,37 @@ async fn session_deleted_with_workspace() {
         .is_empty());
 }
 
+#[tokio::test]
+async fn migrates_backend_session_logs_once() {
+    let (core, _) = setup().await;
+    let backend = core.store.backend().clone();
+    let chunk = |start: u64, lines: &[&str]| {
+        ws_store::Op::put(
+            "session/n/w",
+            &format!("c{start:012}"),
+            json!({ "start": start, "lines": lines }),
+            None,
+        )
+    };
+    backend
+        .batch(vec![
+            ws_store::Op::put("session/n/w", "meta", json!({ "count": 3 }), None),
+            chunk(0, &["a", "b"]),
+            chunk(2, &["c"]),
+        ])
+        .await
+        .unwrap();
+    core.workspaces.migrate_sessions(&ctx()).await.unwrap();
+    assert!(backend.list("session/n/w", "").await.unwrap().is_empty());
+    let page = core.messages.session(&ctx(), "n", "w", 0.0).await.unwrap();
+    assert_eq!(page.lines, ["a", "b", "c"]);
+    // A crash between append and cleanup: the log is not appended twice.
+    backend.batch(vec![chunk(0, &["a"])]).await.unwrap();
+    core.store.migrate_session("n", "w").await.unwrap();
+    assert!(backend.list("session/n/w", "").await.unwrap().is_empty());
+    assert_eq!(core.store.count_session("n", "w").await.unwrap(), 3.0);
+}
+
 #[test]
 fn redact_drops_blocked_and_opaque_and_secrets() {
     assert_eq!(redact_line(r#"{"type":"hook.start"}"#, "x"), None);
