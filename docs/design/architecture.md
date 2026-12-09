@@ -93,8 +93,10 @@ It knows nothing about messages, agents or callers' domains.
 
 **Implemented today (slice 1).** `crates/agent-host` is a small static Rust binary,
 copied into the default image (`images/default`). It **pulls** work. The
-service never execs into the box for messages; it only creates and destroys
-boxes through `BoxRuntime`.
+service never execs into the box, for anything: `BoxRuntime` has no exec,
+and nothing outside the box pushes commands or secrets into it. The service
+only creates, hibernates, resumes and destroys boxes; everything else
+(messages, tokens, results) the box pulls or posts over HTTP.
 
 - At workspace create the service generates a random **box token**, stores only
   its sha256 on the workspace record, and passes the box `WORKSPACES_URL`,

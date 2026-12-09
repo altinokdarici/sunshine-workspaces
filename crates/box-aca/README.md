@@ -49,7 +49,7 @@ Also exports `check_service_url(url)`: boxes pull work from the service, so thei
 ## Limits and gotchas
 
 - Preview: the resource type and API version may change.
-- Exec in a sandbox is unprivileged; the files API runs as root. Exec isn't used by this runtime.
+- Exec in a sandbox is unprivileged; the files API runs as root. This runtime never execs into a sandbox (see `ws-box`); the files API is used only at create, to write the box env before the agent host starts.
 - No swap: tools that reserve a lot of virtual memory crash without `overcommit_memory=1`, which is set after every create and resume.
 - Volumes are not used: a snapshot pins a mounted volume.
 - A memory snapshot keeps the box's in-memory secrets (env) as well as its disk. The agent host deletes the env file once loaded and wipes GitHub credentials after each turn, and the service rotates the box token on every resume (see `docs/design/workspaces-internal.md`), so a snapshot's token is useless once the host has exchanged it.

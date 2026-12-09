@@ -6,4 +6,4 @@ Each box type lives in its own package that exports a runtime factory and a sett
 
 ## Boundaries
 
-Types, the fake and its settings schema only. No I/O, no runtime-specific code (Docker, cloud sandboxes, …), no dependency on other workspace packages.
+Never add an exec (or any other way to run commands in a box) to `BoxRuntime`: nothing outside the box execs into it; the box pulls. Types, the fake and its settings schema only. No I/O, no runtime-specific code (Docker, cloud sandboxes, …), no dependency on other workspace packages.

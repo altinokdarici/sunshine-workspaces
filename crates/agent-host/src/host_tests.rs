@@ -192,18 +192,27 @@ async fn claims_a_message_runs_the_agent_and_posts_its_stdout() {
 }
 
 #[tokio::test]
-async fn ends_the_turn_and_kills_leftover_processes_holding_its_output() {
+async fn ends_the_turn_and_leaves_background_processes_running() {
     let s = setup(
         "leftovers",
         vec![message("m1", "hello"), ok(json!({}))],
-        Some(r#"sleep 30 & echo done"#),
+        Some(r#"sleep 30 & echo $! > bg.pid; echo done"#),
         Extra::default(),
     )
     .await;
     tokio::time::timeout(Duration::from_secs(10), s.host.step())
         .await
-        .expect("the turn ends without waiting for its leftovers");
-    assert_eq!(s.svc.body(1), json!({"answer": "done\n"}));
+        .expect("the turn ends without waiting for its background processes");
+    assert_eq!(s.svc.result(), json!({"answer": "done\n"}));
+    let pid = std::fs::read_to_string(s.home.join("bg.pid")).unwrap();
+    let pid: i32 = pid.trim().parse().unwrap();
+    // SAFETY: signal 0 only checks the process exists; then stop it.
+    assert_eq!(
+        unsafe { libc::kill(pid, 0) },
+        0,
+        "background process survives the turn"
+    );
+    unsafe { libc::kill(pid, libc::SIGKILL) };
 }
 
 #[tokio::test]

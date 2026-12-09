@@ -340,6 +340,7 @@ mod tests {
         std::env::var("WORKSPACES_DOCKER_TESTS").as_deref() == Ok("1")
     }
 
+    /// Test-only inspection of a container; the runtime itself never execs into a box.
     async fn exec(rt: &DockerRuntime, id: &str, cmd: &[&str]) -> String {
         let r = rt
             .json(
