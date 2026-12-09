@@ -1,0 +1,475 @@
+use std::collections::VecDeque;
+use std::sync::Mutex;
+
+use axum::body::Bytes;
+use axum::http::{HeaderMap, Method, StatusCode, Uri};
+use axum::response::{IntoResponse, Response};
+
+use super::*;
+
+#[derive(Clone, Debug)]
+struct Call {
+    method: String,
+    url: String,
+    auth: Option<String>,
+    body: String,
+}
+
+type Reply = Box<dyn Fn() -> Response + Send>;
+
+fn ok(body: Value) -> Reply {
+    Box::new(move || ([("content-type", "application/json")], body.to_string()).into_response())
+}
+
+fn status(code: u16, body: &'static str) -> Reply {
+    Box::new(move || (StatusCode::from_u16(code).unwrap(), body).into_response())
+}
+
+struct Service {
+    calls: Mutex<Vec<Call>>,
+    script: Mutex<VecDeque<Reply>>,
+    github_tokens: Mutex<VecDeque<String>>,
+}
+
+impl Service {
+    fn calls(&self) -> Vec<Call> {
+        self.calls.lock().unwrap().clone()
+    }
+    fn body(&self, i: usize) -> Value {
+        serde_json::from_str(&self.calls()[i].body).unwrap()
+    }
+    fn result(&self) -> Value {
+        let c = self
+            .calls()
+            .into_iter()
+            .find(|c| c.url.ends_with("/result"))
+            .unwrap();
+        serde_json::from_str(&c.body).unwrap()
+    }
+}
+
+/// A fake Workspaces Service: replies from `script` in order, then 204.
+async fn fake_service(script: Vec<Reply>, github_tokens: &[&str]) -> (Arc<Service>, String) {
+    let svc = Arc::new(Service {
+        calls: Mutex::new(vec![]),
+        script: Mutex::new(script.into()),
+        github_tokens: Mutex::new(github_tokens.iter().map(|s| s.to_string()).collect()),
+    });
+    let state = svc.clone();
+    let app = axum::Router::new().fallback(
+        move |method: Method, uri: Uri, headers: HeaderMap, body: Bytes| {
+            let svc = state.clone();
+            async move {
+                let url = uri.to_string();
+                // Token fetches are answered from `github_tokens` and not recorded.
+                if url.ends_with("/github-token") {
+                    let mut tokens = svc.github_tokens.lock().unwrap();
+                    let token = if tokens.len() > 1 {
+                        tokens.pop_front()
+                    } else {
+                        tokens.front().cloned()
+                    };
+                    return match token {
+                        Some(token) => {
+                            ok(json!({"token": token, "expiresAt": "2026-01-01T01:00:00Z"}))()
+                        }
+                        None => StatusCode::NOT_FOUND.into_response(),
+                    };
+                }
+                svc.calls.lock().unwrap().push(Call {
+                    method: method.to_string(),
+                    auth: headers
+                        .get("authorization")
+                        .map(|v| v.to_str().unwrap().to_owned()),
+                    body: String::from_utf8_lossy(&body).into_owned(),
+                    url: url.clone(),
+                });
+                // Heartbeats are answered without consuming the script.
+                let reply = if url.ends_with("/heartbeat") {
+                    None
+                } else {
+                    svc.script.lock().unwrap().pop_front()
+                };
+                match reply {
+                    Some(reply) => reply(),
+                    None => StatusCode::NO_CONTENT.into_response(),
+                }
+            }
+        },
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, app).await });
+    (svc, url)
+}
+
+fn message(id: &str, text: &str) -> Reply {
+    ok(
+        json!({"id": id, "text": text, "status": "running", "createdAt": "1970-01-01T00:00:00.000Z"}),
+    )
+}
+
+fn scratch(name: &str) -> PathBuf {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../target/test-tmp/agent-host")
+        .join(name);
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir.canonicalize().unwrap()
+}
+
+struct Setup {
+    svc: Arc<Service>,
+    host: AgentHost,
+    home: PathBuf,
+}
+
+#[derive(Default)]
+struct Extra {
+    path: Option<PathBuf>,
+    env: Vec<(&'static str, &'static str)>,
+    github_tokens: Vec<&'static str>,
+}
+
+async fn setup(name: &str, script: Vec<Reply>, agent_cmd: Option<&str>, extra: Extra) -> Setup {
+    let (svc, url) = fake_service(script, &extra.github_tokens).await;
+    let home = scratch(name);
+    let mut opts = HostOptions::new(
+        url,
+        "tok".into(),
+        "ns/k1".into(),
+        home.clone(),
+        home.clone(),
+    );
+    opts.agent_cmd = agent_cmd.map(str::to_owned);
+    opts.wait_seconds = 1;
+    opts.heartbeat = Duration::from_millis(50);
+    opts.token_refresh = Duration::from_millis(100);
+    opts.log = Arc::new(|_| {});
+    for (k, v) in extra.env {
+        opts.base_env.retain(|(name, _)| name != k);
+        opts.base_env.push((k.into(), v.into()));
+    }
+    if let Some(p) = extra.path {
+        for (k, v) in opts.base_env.iter_mut() {
+            if k == "PATH" {
+                *v = format!("{}:{v}", p.display());
+            }
+        }
+    }
+    Setup {
+        svc,
+        host: AgentHost::new(opts),
+        home,
+    }
+}
+
+#[tokio::test]
+async fn claims_a_message_runs_the_agent_and_posts_its_stdout() {
+    let s = setup(
+        "claims",
+        vec![message("m1", "hello"), ok(json!({}))],
+        Some(r#"echo "answer: $1""#),
+        Extra::default(),
+    )
+    .await;
+    assert!(s.host.step().await);
+    let calls = s.svc.calls();
+    assert_eq!(calls[0].method, "GET");
+    assert_eq!(
+        calls[0].url,
+        "/internal/v1/namespaces/ns/workspaces/k1/messages/next?wait=1"
+    );
+    assert_eq!(calls[0].auth.as_deref(), Some("Bearer tok"));
+    assert_eq!(calls[1].method, "POST");
+    assert_eq!(
+        calls[1].url,
+        "/internal/v1/namespaces/ns/workspaces/k1/messages/m1/result"
+    );
+    assert_eq!(s.svc.body(1), json!({"answer": "answer: hello\n"}));
+}
+
+#[tokio::test]
+async fn reports_a_non_zero_exit_as_an_error_with_the_stderr_tail() {
+    let s = setup(
+        "exit",
+        vec![message("m1", "x"), ok(json!({}))],
+        Some("echo boom >&2; exit 3"),
+        Extra::default(),
+    )
+    .await;
+    s.host.step().await;
+    assert_eq!(s.svc.body(1), json!({"error": "exit 3: boom\n"}));
+}
+
+#[tokio::test]
+async fn returns_false_when_no_message_arrives() {
+    let s = setup("none", vec![], Some("true"), Extra::default()).await;
+    assert!(!s.host.step().await);
+}
+
+#[tokio::test]
+async fn retries_after_a_server_error() {
+    let s = setup(
+        "retry",
+        vec![status(503, ""), message("m1", "again"), ok(json!({}))],
+        Some(r#"echo "$1""#),
+        Extra::default(),
+    )
+    .await;
+    assert!(s.host.step().await);
+    let methods: Vec<_> = s.svc.calls().into_iter().map(|c| c.method).collect();
+    assert_eq!(methods, ["GET", "GET", "POST"]);
+}
+
+#[tokio::test]
+async fn ships_new_complete_session_log_lines_by_byte_offset() {
+    let write = concat!(
+        r#"d="$COPILOT_HOME/session-state/$WORKSPACES_SESSION_ID"; mkdir -p "$d"; "#,
+        r#"printf '{"type":"user.message","id":"%s"}\n{"partial":' "$1" >> "$d/events.jsonl""#
+    );
+    let s = setup(
+        "ship",
+        vec![
+            message("m1", "a"),
+            ok(json!({})),
+            ok(json!({})),
+            message("m2", "b"),
+            ok(json!({})),
+            ok(json!({})),
+        ],
+        Some(write),
+        Extra::default(),
+    )
+    .await;
+    s.host.step().await;
+    s.host.step().await;
+    let events: Vec<Value> = s
+        .svc
+        .calls()
+        .into_iter()
+        .filter(|c| c.url.ends_with("/events"))
+        .map(|c| serde_json::from_str(&c.body).unwrap())
+        .collect();
+    assert_eq!(
+        events,
+        [
+            json!({"offset": 0, "lines": [r#"{"type":"user.message","id":"a"}"#]}),
+            json!({"offset": 33, "lines": [r#"{"partial":{"type":"user.message","id":"b"}"#]}),
+        ]
+    );
+    assert_eq!(
+        std::fs::read_to_string(s.home.join(".ws/events-offset")).unwrap(),
+        "77"
+    );
+}
+
+#[tokio::test]
+async fn starts_the_copilot_session_on_the_first_turn_and_resumes_it_later() {
+    // A stand-in `copilot` that prints its arguments.
+    let bin = scratch("copilot-bin");
+    std::fs::write(bin.join("copilot"), "#!/bin/sh\necho \"$@\"\n").unwrap();
+    std::fs::set_permissions(
+        bin.join("copilot"),
+        std::os::unix::fs::PermissionsExt::from_mode(0o755),
+    )
+    .unwrap();
+    let s = setup(
+        "session",
+        vec![
+            message("m1", "one"),
+            ok(json!({})),
+            message("m2", "two"),
+            ok(json!({})),
+        ],
+        None,
+        Extra {
+            path: Some(bin),
+            ..Default::default()
+        },
+    )
+    .await;
+    s.host.step().await;
+    s.host.step().await;
+    let id = session_id_for("ns/k1");
+    assert_eq!(
+        s.svc.body(1)["answer"],
+        format!("-p one --allow-all --no-ask-user --no-auto-update --silent --session-id {id}\n")
+    );
+    assert_eq!(
+        s.svc.body(3)["answer"],
+        format!("-p two --allow-all --no-ask-user --no-auto-update --silent --resume={id}\n")
+    );
+    assert_eq!(
+        std::fs::read_to_string(s.home.join("workspaces-session-started")).unwrap(),
+        id
+    );
+}
+
+#[tokio::test]
+async fn fails_a_turn_re_delivered_after_a_restart_instead_of_running_it_again() {
+    let s = setup(
+        "restart",
+        vec![
+            message("m1", "one"),
+            ok(json!({})),
+            message("m2", "two"),
+            ok(json!({})),
+        ],
+        Some(r#"touch "ran-$1"; echo "$1""#),
+        Extra::default(),
+    )
+    .await;
+    std::fs::create_dir(s.home.join(".ws")).unwrap();
+    std::fs::write(s.home.join(".ws/current.json"), r#"{"messageId":"m1"}"#).unwrap();
+    s.host.step().await;
+    assert!(!s.home.join("ran-one").exists());
+    assert_eq!(
+        s.svc.calls()[1].url,
+        "/internal/v1/namespaces/ns/workspaces/k1/messages/m1/result"
+    );
+    assert_eq!(s.svc.body(1), json!({"error": RESTARTED_ERROR}));
+    assert!(!s.home.join(".ws/current.json").exists());
+
+    // The loop carries on with the next message as usual.
+    s.host.step().await;
+    assert!(s.home.join("ran-two").exists());
+    assert!(!s.home.join(".ws/current.json").exists());
+}
+
+#[tokio::test]
+async fn marks_the_turn_in_progress_and_heartbeats_while_it_runs() {
+    let s = setup(
+        "heartbeat",
+        vec![message("m1", "x"), ok(json!({}))],
+        Some("cat .ws/current.json > seen; sleep 0.3; echo ok"),
+        Extra::default(),
+    )
+    .await;
+    s.host.step().await;
+    let seen: Value =
+        serde_json::from_str(&std::fs::read_to_string(s.home.join("seen")).unwrap()).unwrap();
+    assert_eq!(seen, json!({"messageId": "m1"}));
+    assert!(s
+        .svc
+        .calls()
+        .iter()
+        .any(|c| c.url.ends_with("/messages/m1/heartbeat")));
+}
+
+#[tokio::test]
+async fn retries_the_result_until_the_service_is_back() {
+    let s = setup(
+        "result-retry",
+        vec![
+            message("m1", "x"),
+            status(503, ""),
+            status(502, ""),
+            ok(json!({})),
+        ],
+        Some("echo ok"),
+        Extra::default(),
+    )
+    .await;
+    s.host.step().await;
+    assert_eq!(
+        s.svc
+            .calls()
+            .iter()
+            .filter(|c| c.url.ends_with("/result"))
+            .count(),
+        3
+    );
+}
+
+#[tokio::test]
+async fn drops_a_result_the_service_refuses_with_409() {
+    let s = setup(
+        "conflict",
+        vec![message("m1", "x"), status(409, "lost")],
+        Some("echo ok"),
+        Extra::default(),
+    )
+    .await;
+    assert!(s.host.step().await);
+    assert_eq!(
+        s.svc
+            .calls()
+            .iter()
+            .filter(|c| c.url.ends_with("/result"))
+            .count(),
+        1
+    );
+    assert!(!s.home.join(".ws/current.json").exists());
+}
+
+#[tokio::test]
+async fn hands_the_agent_github_app_credentials_via_files_refreshes_and_removes_them() {
+    let cmd = [
+        r#"echo "env=[$COPILOT_GITHUB_TOKEN$GH_TOKEN$GITHUB_TOKEN]""#,
+        r#"echo "askpass=$("$CAPI_OAUTH_TOKEN_ASKPASS")""#,
+        r#"test "$GITHUB_ASKPASS" = "$CAPI_OAUTH_TOKEN_ASKPASS" && echo same"#,
+        r#"dir=$(dirname "$GITHUB_ASKPASS")"#,
+        r#"stat -c "%a" "$dir" "$dir/token" "$dir/askpass""#,
+        r#"printf "protocol=https\nhost=github.com\n\n" | git credential fill"#,
+        "sleep 0.4",
+        r#"echo "refreshed=$("$GITHUB_ASKPASS")""#,
+        r#"echo "dir=$dir""#,
+    ]
+    .join("; ");
+    let s = setup(
+        "github-app",
+        vec![message("m1", "hi"), ok(json!({}))],
+        Some(&cmd),
+        Extra {
+            env: vec![("COPILOT_GITHUB_TOKEN", "leaked")],
+            github_tokens: vec!["ghs_one", "ghs_two"],
+            ..Default::default()
+        },
+    )
+    .await;
+    assert!(s.host.step().await);
+    let result = s.svc.result();
+    let answer = result["answer"].as_str().unwrap();
+    assert!(answer.contains("env=[]"), "{answer}");
+    assert!(answer.contains("askpass=ghs_one"), "{answer}");
+    assert!(answer.contains("same"), "{answer}");
+    assert!(answer.contains("700\n600\n700"), "{answer}");
+    assert!(
+        answer.contains("username=x-access-token\npassword=ghs_one"),
+        "{answer}"
+    );
+    assert!(answer.contains("refreshed=ghs_two"), "{answer}");
+    let dir = answer.lines().find_map(|l| l.strip_prefix("dir=")).unwrap();
+    assert!(dir.starts_with(s.home.to_str().unwrap()));
+    assert!(!Path::new(dir).exists());
+}
+
+#[tokio::test]
+async fn keeps_the_inherited_token_when_the_namespace_has_no_github_app() {
+    let s = setup(
+        "no-app",
+        vec![message("m1", "hi"), ok(json!({}))],
+        Some(r#"echo "$COPILOT_GITHUB_TOKEN [$GITHUB_ASKPASS]""#),
+        Extra {
+            env: vec![("COPILOT_GITHUB_TOKEN", "pat")],
+            ..Default::default()
+        },
+    )
+    .await;
+    s.host.step().await;
+    assert_eq!(s.svc.result(), json!({"answer": "pat []\n"}));
+}
+
+#[test]
+fn derives_a_stable_v5_shaped_session_id() {
+    let id = session_id_for("ns/k1");
+    assert_eq!(id, "2624dd3d-4f11-57aa-91bf-ac9c39eb8fcb");
+    assert_eq!(id.len(), 36);
+    assert_eq!(&id[14..15], "5");
+    assert!("89ab".contains(&id[19..20]));
+    assert_eq!(encode("a b/ü"), "a%20b%2F%C3%BC");
+    assert_eq!(tail("abcdef", 3), "def");
+    assert_eq!(parse_offset("x"), 0);
+    assert_eq!(parse_offset("77"), 77);
+}

@@ -12,7 +12,7 @@
     "lint": "biome check .",
     "format": "biome format --write .",
     "test": "vitest run",
-    "image:build": "pnpm --filter @workspaces/agent-host build && docker build -f images/default/Dockerfile -t workspaces/default:dev packages/agent-host/dist",
+    "image:build": "cargo build --release --target x86_64-unknown-linux-musl -p ws-agent-host && mkdir -p target/image && cp target/x86_64-unknown-linux-musl/release/agent-host target/image/ && docker build -f images/default/Dockerfile -t workspaces/default:dev target/image",
     "knip": "knip"
   },
   "devDependencies": {
