@@ -188,8 +188,10 @@ when the current state began.
   seen by the check after `hibernated`, which resumes right away. A hibernate
   failure returns the workspace to `ready` with `error` set. The CAS also
   requires no `hibernateHold` (see below).
-- **Credentials before a snapshot**: the agent host runs each turn in its own
-  process group and kills the group when the turn ends, then removes the whole
+- **Credentials before a snapshot**: when a turn's agent process exits the agent
+  host leaves anything it started in the background (dev servers, watchers)
+  running, since boxes are long-lived and those survive hibernate, and doesn't
+  wait for them to close the turn's output pipes. It then removes the whole
   credentials dir (every message's token file, askpass and `gh` shim) **before**
   posting the result, and wipes it again at startup. If the wipe fails it
   `PUT`s `hibernate-hold` first, so no snapshot (and no new ACA snapshot, the
@@ -197,7 +199,9 @@ when the current state began.
   Since hibernate needs no running message, a snapshot never sees a turn's
   credentials. The host also removes the env file it was started from
   (`/etc/workspaces/box.env`, `WORKSPACES_ENV_FILE`) and hides
-  `WORKSPACES_TOKEN` from the agent. Applies to every runtime.
+  `WORKSPACES_TOKEN` from the agent. Applies to every runtime. Background
+  processes keep the env they started with, but the files it points at are
+  gone, so they can't read a token after the wipe.
 - **Resume**: a message posted to a hibernated workspace calls `wake`, which
   starts a resume in the background. Resuming sets `lastActiveAt` to now. A
   resume failure returns the workspace to `hibernated` with `error` set; the

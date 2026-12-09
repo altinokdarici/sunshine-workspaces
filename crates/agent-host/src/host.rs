@@ -176,6 +176,39 @@ fn parse_offset(s: &str) -> u64 {
         .map_or(0, |n| n as u64)
 }
 
+/// How long to wait for a pipe's EOF after the agent exits before taking what's there.
+const PIPE_GRACE: Duration = Duration::from_millis(500);
+
+/// Reads a pipe to EOF in the background, keeping what arrived until [`Drain::finish`].
+struct Drain {
+    buf: Arc<Mutex<Option<Vec<u8>>>>,
+    task: tokio::task::JoinHandle<()>,
+}
+
+fn drain(pipe: Option<impl tokio::io::AsyncRead + Send + Unpin + 'static>) -> Drain {
+    let buf = Arc::new(Mutex::new(Some(Vec::new())));
+    let sink = buf.clone();
+    let task = tokio::spawn(async move {
+        let Some(mut pipe) = pipe else { return };
+        let mut chunk = [0u8; 8192];
+        // Keeps draining (and discarding) after `finish`, so a background writer never blocks
+        // on a full pipe or gets SIGPIPE.
+        while let Ok(n @ 1..) = tokio::io::AsyncReadExt::read(&mut pipe, &mut chunk).await {
+            if let Some(buf) = sink.lock().unwrap().as_mut() {
+                buf.extend_from_slice(&chunk[..n]);
+            }
+        }
+    });
+    Drain { buf, task }
+}
+
+impl Drain {
+    async fn finish(self) -> Vec<u8> {
+        let _ = tokio::time::timeout(PIPE_GRACE, self.task).await;
+        self.buf.lock().unwrap().take().unwrap_or_default()
+    }
+}
+
 async fn run(
     file: &str,
     args: &[String],
@@ -196,34 +229,18 @@ async fn run(
     }
     cmd.stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        // Its own group, so everything the turn started can be killed when it ends.
-        .process_group(0);
+        .stderr(std::process::Stdio::piped());
     let output = match cmd.spawn() {
         Ok(mut child) => {
-            let pgid = child.id();
-            // Read the pipes apart from the wait: leftovers holding them open must not block the kill.
-            let read = |pipe: Option<Box<dyn tokio::io::AsyncRead + Send + Unpin>>| {
-                tokio::spawn(async move {
-                    let mut buf = Vec::new();
-                    if let Some(mut pipe) = pipe {
-                        let _ = tokio::io::AsyncReadExt::read_to_end(&mut pipe, &mut buf).await;
-                    }
-                    buf
-                })
-            };
-            let stdout = read(child.stdout.take().map(|p| Box::new(p) as _));
-            let stderr = read(child.stderr.take().map(|p| Box::new(p) as _));
-            let status = child.wait().await;
-            if let Some(pgid) = pgid {
-                // SAFETY: plain syscall; signals only the turn's process group.
-                unsafe { libc::kill(-(pgid as i32), libc::SIGKILL) };
-            }
-            match status {
+            // Background processes the turn started (dev servers, watchers) outlive it
+            // and may keep its pipes open, so the turn ends when the agent exits, not at EOF.
+            let stdout = drain(child.stdout.take());
+            let stderr = drain(child.stderr.take());
+            match child.wait().await {
                 Ok(status) => Ok(std::process::Output {
                     status,
-                    stdout: stdout.await.unwrap_or_default(),
-                    stderr: stderr.await.unwrap_or_default(),
+                    stdout: stdout.finish().await,
+                    stderr: stderr.finish().await,
                 }),
                 Err(e) => Err(e),
             }
