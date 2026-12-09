@@ -481,7 +481,7 @@ async fn backfill_counts_old_messages_once() {
             backend.batch(ops).await.unwrap();
         }
     }
-    let store = Store::new(backend);
+    let store = Store::new(backend, std::sync::Arc::new(ws_store::memory_transcripts()));
     let clock = ManualClock::at(NOW);
     let defs: crate::Defs =
         std::sync::Arc::new([("ns".to_string(), ns("ns"))].into_iter().collect());

@@ -6,8 +6,7 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use ws_store::js::len16;
-use ws_store::{Backend, Op, StoreError};
+use ws_store::{Backend, Op, StoreError, TranscriptStore};
 
 use crate::aggregates::{
     from_json, is_finished, is_internal_key, to_json, Aggregates, StateCounts, OUTBOX_PREFIX,
@@ -48,21 +47,18 @@ pub struct SessionRead {
     pub more: bool,
 }
 
-#[derive(Serialize, Deserialize)]
+/// A chunk of a session log stored in the backend before transcripts had
+/// their own store; read only by `migrate_session`.
+#[derive(Deserialize)]
 struct Chunk {
-    start: f64,
     lines: Vec<String>,
-}
-
-#[derive(Serialize, Deserialize)]
-struct Meta {
-    count: f64,
 }
 
 /// The expiry index lives in the workspace partition (batches are single
 /// partition) under internal keys that sort by time.
 const EXPIRY_PREFIX: &str = "~exp/";
 const EXPIRY_DONE_KEY: &str = "~expiry-backfilled";
+const SESSIONS_MIGRATED_KEY: &str = "~sessions-migrated";
 
 fn expiry_key(expires_at: &str, key: &str) -> String {
     format!("{EXPIRY_PREFIX}{expires_at}/{key}")
@@ -73,14 +69,11 @@ fn workspaces_of(ns: &str) -> String {
 fn messages_of(ns: &str, key: &str) -> String {
     format!("messages/{ns}/{key}")
 }
-fn session_of(ns: &str, key: &str) -> String {
+fn legacy_session_of(ns: &str, key: &str) -> String {
     format!("session/{ns}/{key}")
 }
 fn lifecycle_of(ns: &str, key: &str) -> String {
     format!("lifecycle/{ns}/{key}")
-}
-fn chunk_key(start: f64) -> String {
-    format!("c{:012}", start as u64)
 }
 
 struct Step {
@@ -92,15 +85,25 @@ struct Step {
 #[derive(Clone)]
 pub struct Store {
     backend: Arc<dyn Backend>,
+    transcripts: Arc<dyn TranscriptStore>,
     pub aggregates: Aggregates,
 }
 
 impl Store {
-    pub fn new(backend: Arc<dyn Backend>) -> Self {
+    pub fn new(backend: Arc<dyn Backend>, transcripts: Arc<dyn TranscriptStore>) -> Self {
         Store {
             aggregates: Aggregates::new(backend.clone()),
             backend,
+            transcripts,
         }
+    }
+
+    /// Both stores in memory (tests, `WORKSPACES_STORE=memory`).
+    pub fn memory() -> Self {
+        Store::new(
+            Arc::new(ws_store::memory_store()),
+            Arc::new(ws_store::memory_transcripts()),
+        )
     }
 
     pub fn backend(&self) -> &Arc<dyn Backend> {
@@ -423,6 +426,26 @@ impl Store {
         Ok(())
     }
 
+    /// Runs `migrate_session` for every workspace of `ns` once, then marks
+    /// the namespace done.
+    pub async fn migrate_sessions(&self, ns: &str) -> R<()> {
+        let partition = workspaces_of(ns);
+        if self
+            .backend
+            .get(&partition, SESSIONS_MIGRATED_KEY)
+            .await?
+            .is_some()
+        {
+            return Ok(());
+        }
+        for w in self.scan::<StoredWorkspace>(&partition, None, None).await? {
+            self.migrate_session(ns, &w.key).await?;
+        }
+        self.put(&partition, SESSIONS_MIGRATED_KEY, json!(true), None)
+            .await?;
+        Ok(())
+    }
+
     /// Workspaces sorted by key, starting after `after`, matching every filter.
     pub async fn list_workspaces(
         &self,
@@ -513,38 +536,8 @@ impl Store {
     // ---- session ----
 
     pub async fn append_session(&self, ns: &str, key: &str, lines: &[String]) -> R<()> {
-        if lines.is_empty() {
-            return Ok(());
-        }
-        let partition = session_of(ns, key);
-        loop {
-            let meta = self.read::<Meta>(&partition, "meta").await?;
-            let start = meta.as_ref().map_or(0.0, |m| m.value.count);
-            let written = self
-                .attempt(vec![
-                    Op::put(
-                        &partition,
-                        "meta",
-                        to_json(&Meta {
-                            count: start + lines.len() as f64,
-                        }),
-                        meta.map(|m| m.etag),
-                    ),
-                    Op::put(
-                        &partition,
-                        &chunk_key(start),
-                        to_json(&Chunk {
-                            start,
-                            lines: lines.to_vec(),
-                        }),
-                        None,
-                    ),
-                ])
-                .await?;
-            if written {
-                return Ok(());
-            }
-        }
+        self.transcripts.append(ns, key, lines).await?;
+        Ok(())
     }
 
     /// Lines from `offset`; stops before exceeding `max_bytes` (UTF-16 units),
@@ -556,43 +549,48 @@ impl Store {
         offset: f64,
         max_bytes: f64,
     ) -> R<SessionRead> {
-        let mut lines = vec![];
-        let mut bytes = 0.0;
-        let mut next = offset;
-        for row in self.backend.list(&session_of(ns, key), "c").await? {
-            let chunk: Chunk = from_json(row.value)?;
-            let from = (offset - chunk.start).max(0.0) as usize;
-            for (i, line) in chunk.lines.into_iter().enumerate().skip(from) {
-                let n = len16(&line) as f64;
-                if !lines.is_empty() && bytes + n > max_bytes {
-                    return Ok(SessionRead {
-                        lines,
-                        next_offset: next,
-                        more: true,
-                    });
-                }
-                lines.push(line);
-                bytes += n;
-                next = chunk.start + i as f64 + 1.0;
-            }
-        }
+        let page = self
+            .transcripts
+            .read(ns, key, offset.max(0.0) as u64, max_bytes.max(0.0) as u64)
+            .await?;
         Ok(SessionRead {
-            lines,
-            next_offset: next,
-            more: false,
+            lines: page.lines,
+            next_offset: page.next_offset as f64,
+            more: page.more,
         })
     }
 
     /// Number of lines in the log.
     pub async fn count_session(&self, ns: &str, key: &str) -> R<f64> {
-        Ok(self
-            .read::<Meta>(&session_of(ns, key), "meta")
-            .await?
-            .map_or(0.0, |m| m.value.count))
+        Ok(self.transcripts.count(ns, key).await? as f64)
     }
 
     pub async fn delete_session(&self, ns: &str, key: &str) -> R<()> {
-        self.clear(&session_of(ns, key)).await
+        self.transcripts.delete(ns, key).await?;
+        // A log not yet moved by `migrate_session` (see there).
+        self.clear(&legacy_session_of(ns, key)).await
+    }
+
+    /// Moves a session log stored in the backend (partition
+    /// `session/<ns>/<key>`, before transcripts had their own store) to the
+    /// transcript store, then removes it from the backend. Idempotent: a log
+    /// already in the transcript store is not appended again.
+    pub async fn migrate_session(&self, ns: &str, key: &str) -> R<bool> {
+        let partition = legacy_session_of(ns, key);
+        let rows = self.backend.list(&partition, "").await?;
+        if rows.is_empty() {
+            return Ok(false);
+        }
+        if self.transcripts.count(ns, key).await? == 0 {
+            let mut lines = vec![];
+            for row in rows.into_iter().filter(|r| r.key.starts_with('c')) {
+                let chunk: Chunk = from_json(row.value)?;
+                lines.extend(chunk.lines);
+            }
+            self.transcripts.append(ns, key, &lines).await?;
+        }
+        self.clear(&partition).await?;
+        Ok(true)
     }
 
     // ---- lifecycle ----

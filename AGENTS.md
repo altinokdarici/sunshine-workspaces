@@ -18,8 +18,8 @@ Service and agent host are Rust (cargo workspace in `crates/`); the web UI is Ty
 - `crates/box` (`ws-box`) — `BoxRuntime` trait (create/hibernate/resume/destroy, capabilities), `BoxSettings`, and the in-memory `fake` box type used by core. No I/O.
 - `crates/box-docker` — `docker` box type: `BoxRuntime` on the local Docker Engine plus its settings parser. New box types are new crates.
 - `crates/box-aca` — `aca-sandbox` box type: `BoxRuntime` on Azure Container Apps sandboxes (memory snapshots) plus its settings parser.
-- `crates/store` — key-value `Backend` trait (get/batch/list with etags), an in-memory backend and a shared contract test suite. No I/O.
-- `crates/store-sqlite` — `Backend` on SQLite (rusqlite, bundled); the server's default.
+- `crates/store` — key-value `Backend` trait (get/batch/list with etags) and `TranscriptStore` trait (append-only session logs), in-memory implementations and shared contract test suites. No I/O.
+- `crates/store-sqlite` — `Backend` on SQLite (rusqlite, bundled) and `TranscriptStore` on local `.jsonl` files; the server's default.
 - `crates/telemetry` — optional OpenTelemetry export (OTLP) of requests, messages, box operations and metrics; off without `OTEL_EXPORTER_OTLP_ENDPOINT`.
 - `crates/agent-host` — runs inside each box; a static (musl) binary.
 - `apps/web` — web UI.

@@ -4,6 +4,9 @@ use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use rusqlite::{params, Connection, OptionalExtension};
+mod transcripts;
+pub use transcripts::{file_transcripts, FileTranscripts};
+
 use ws_store::{conflict, single_partition, Backend, Entry, Json, Op, Row, StoreError};
 
 pub struct SqliteStore {

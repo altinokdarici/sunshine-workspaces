@@ -17,7 +17,7 @@ use ws_core::{
 };
 use ws_server::config::{no_secrets, parse_config, SecretRef};
 use ws_server::{build_app, build_internal_app, AppState, Web};
-use ws_store::Backend;
+use ws_store::{Backend, TranscriptStore};
 use ws_telemetry::{log, start_telemetry, Level, Telemetry, TelemetryOptions};
 
 #[cfg(target_env = "musl")]
@@ -121,23 +121,28 @@ fn runtimes() -> RuntimeFor {
     })
 }
 
-fn open_backend() -> Result<Arc<dyn Backend>, String> {
+/// The state backend and the transcript store, picked together by `WORKSPACES_STORE`.
+fn open_store() -> Result<Store, String> {
     let kind = env("WORKSPACES_STORE").unwrap_or_else(|| "sqlite".into());
     match kind.as_str() {
-        "memory" => Ok(Arc::new(ws_store::memory_store())),
+        "memory" => Ok(Store::memory()),
         "sqlite" => {
             let path = env("WORKSPACES_DB_PATH").unwrap_or_else(|| "./data/workspaces.db".into());
+            let dir = Path::new(&path)
+                .parent()
+                .filter(|d| !d.as_os_str().is_empty())
+                .unwrap_or(Path::new("."));
             if path != ":memory:" {
-                if let Some(dir) = Path::new(&path)
-                    .parent()
-                    .filter(|d| !d.as_os_str().is_empty())
-                {
-                    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-                }
+                std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
             }
-            Ok(Arc::new(
-                ws_store_sqlite::sqlite_store(&path).map_err(|e| e.to_string())?,
-            ))
+            let backend: Arc<dyn Backend> =
+                Arc::new(ws_store_sqlite::sqlite_store(&path).map_err(|e| e.to_string())?);
+            let transcripts: Arc<dyn TranscriptStore> = if path == ":memory:" {
+                Arc::new(ws_store::memory_transcripts())
+            } else {
+                Arc::new(ws_store_sqlite::file_transcripts(dir.join("transcripts")))
+            };
+            Ok(Store::new(backend, transcripts))
         }
         other => Err(format!("Unknown WORKSPACES_STORE '{other}'")),
     }
@@ -213,9 +218,9 @@ async fn main() {
         }
     }
 
-    let backend = open_backend().unwrap_or_else(|e| fail(&e));
+    let store = open_store().unwrap_or_else(|e| fail(&e));
     let core: Arc<Core> = Arc::new(create_core(CoreDeps {
-        store: Store::new(backend),
+        store,
         namespaces,
         runtime_for: Some(runtimes()),
         box_env,
@@ -231,6 +236,10 @@ async fn main() {
     }
     // Indexes workspaces stored before the expiry index existed; a no-op once done.
     if let Err(e) = core.workspaces.backfill_expiry(&backfill).await {
+        fail(&e.message);
+    }
+    // Moves session logs out of the key-value store into the transcript store; a no-op once done.
+    if let Err(e) = core.workspaces.migrate_sessions(&backfill).await {
         fail(&e.message);
     }
 

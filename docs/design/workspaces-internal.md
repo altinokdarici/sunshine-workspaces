@@ -40,7 +40,16 @@ How the Workspaces Service is built inside. For the components around it, see
   (`ws-store-sqlite`) and in-memory backends are implemented; hosted
   backends (e.g. Postgres, Cosmos DB) are future work. Every backend must pass
   the shared contract suite. Workspaces and their messages are stored (partition
-  `messages/<ns>/<key>`); namespaces come from config.
+  `messages/<ns>/<key>`); namespaces come from config. Session logs
+  (transcripts) go through a second interface, `TranscriptStore` (`ws-store`):
+  append a contiguous run of lines (concurrent appends never interleave),
+  read a page by line offset within a UTF-16 budget, line count, delete. It
+  has its own contract suite; the in-memory and local-file
+  (`<db dir>/transcripts/<ns>/<key>.jsonl`, `ws-store-sqlite`)
+  implementations pass it. `WORKSPACES_STORE` picks both. Logs written to the
+  backend before this split (partition `session/<ns>/<key>`) are moved to the
+  transcript store once at startup (`workspaces.migrateSessions`, idempotent,
+  marked per namespace by `~sessions-migrated`).
 - **Telemetry** (planned): OpenTelemetry traces, metrics and logs.
 
 ## Call context
@@ -65,7 +74,7 @@ builds everything once per process and passes each part only what it needs:
 ```rust
 let namespaces = load_namespaces(&env)?;          // WORKSPACES_CONFIG, validated at startup
 let runtime_for = ...;                            // one runtime per box type (and Docker socket)
-let core = create_core(CoreDeps { namespaces, runtime_for, store: Store::new(backend), .. });
+let core = create_core(CoreDeps { namespaces, runtime_for, store: Store::new(backend, transcripts), .. });
 serve(create_app(core));
 ```
 

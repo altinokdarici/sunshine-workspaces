@@ -161,7 +161,7 @@ pub struct CoreDeps {
 impl Default for CoreDeps {
     fn default() -> Self {
         CoreDeps {
-            store: Store::new(Arc::new(ws_store::memory_store())),
+            store: Store::memory(),
             now: time::system_clock(),
             namespaces: vec![NamespaceDef::new(
                 "default",

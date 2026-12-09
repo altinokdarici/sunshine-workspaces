@@ -25,7 +25,7 @@ fn setup() -> Env {
     let rt = Flaky::new();
     let rec = Arc::new(Recorder::default());
     let backend = Arc::new(ws_store::memory_store());
-    let store = Store::new(backend.clone());
+    let store = Store::new(backend.clone(), Arc::new(ws_store::memory_transcripts()));
     let mut n = ns("n");
     n.default_ttl = "PT1H".into();
     let core = create_core(CoreDeps {

@@ -9,7 +9,7 @@ and React for the web UI. The wire contract is the zod schemas in
 | Runtime | Rust stable (tokio); Node 24 LTS for the web build and the Copilot CLI in the box image |
 | Workspaces Service | axum on tokio; request validation matches the zod schemas in `packages/contract` (OpenAPI generation is planned) |
 | Shared types | `packages/contract` (zod) for the Web UI and TS clients; Rust types in `ws-core` mirror it |
-| Store | Behind a key-value interface: SQLite (rusqlite, bundled) implemented; hosted backends such as Postgres or Cosmos DB are future work |
+| Store | Behind a key-value interface: SQLite (rusqlite, bundled) implemented, with session logs in local `.jsonl` files behind a separate transcript interface; hosted backends such as Postgres or Cosmos DB are future work |
 | Inbox (planned) | In the store (low message volume, no separate broker) |
 | Box providers | One crate per box type behind `BoxRuntime`, picked per namespace in config: Docker and ACA sandboxes (`box-aca`) implemented; Azure VMs planned |
 | Agent Host | Static Rust binary (musl) polling the internal API; a Copilot CLI extension is planned |

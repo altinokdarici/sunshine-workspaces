@@ -458,4 +458,12 @@ impl Workspaces {
         }
         Ok(())
     }
+
+    /// Moves session logs stored in the backend to the transcript store; idempotent.
+    pub async fn migrate_sessions(&self, _ctx: &Ctx) -> CoreResult<()> {
+        for ns in self.d().defs.keys() {
+            self.d().store.migrate_sessions(ns).await?;
+        }
+        Ok(())
+    }
 }
