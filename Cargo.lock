@@ -1892,10 +1892,33 @@ dependencies = [
 [[package]]
 name = "ws-box-aca"
 version = "0.0.0"
+dependencies = [
+ "async-trait",
+ "chrono",
+ "hex",
+ "rand 0.8.8",
+ "regex",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tokio",
+ "ws-box",
+]
 
 [[package]]
 name = "ws-box-docker"
 version = "0.0.0"
+dependencies = [
+ "async-trait",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "serde",
+ "serde_json",
+ "tokio",
+ "ws-box",
+]
 
 [[package]]
 name = "ws-core"

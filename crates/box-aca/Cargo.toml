@@ -3,3 +3,18 @@ name = "ws-box-aca"
 edition.workspace = true
 version.workspace = true
 publish.workspace = true
+
+[dependencies]
+async-trait.workspace = true
+hex.workspace = true
+rand.workspace = true
+regex.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tokio.workspace = true
+ws-box.workspace = true
+
+[dev-dependencies]
+chrono.workspace = true
