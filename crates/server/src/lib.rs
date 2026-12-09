@@ -658,7 +658,16 @@ fn finish(router: Router<AppState>, state: AppState, internal: bool) -> Router {
         .method_not_allowed_fallback(fallback)
         .layer(middleware::from_fn_with_state(state.clone(), trace))
         .layer(axum::Extension(Internal(internal)))
+        .layer(middleware::map_response(default_content_type))
         .with_state(state)
+}
+
+/// Like `@hono/node-server`, every response without a content type gets `text/plain`.
+async fn default_content_type(mut res: Response) -> Response {
+    res.headers_mut()
+        .entry(axum::http::header::CONTENT_TYPE)
+        .or_insert(axum::http::HeaderValue::from_static("text/plain; charset=UTF-8"));
+    res
 }
 
 /// Normalizes a method for the web fallback.

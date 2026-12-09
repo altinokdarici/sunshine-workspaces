@@ -348,7 +348,7 @@ async fn delete_returns_204_then_404() {
     )
     .await;
     assert_eq!(res.status, 204);
-    assert!(res.headers.get("content-type").is_none());
+    assert_eq!(res.headers["content-type"], "text/plain; charset=UTF-8");
     assert_eq!(
         send(
             &app,
