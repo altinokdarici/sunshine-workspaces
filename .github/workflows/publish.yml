@@ -1,8 +1,10 @@
 name: Publish
 
-# Builds the static binaries and both images on every PR (no push), publishes the
-# images to GHCR on main (`main`, `sha-<short>`) and on `v*.*.*` tags (`X.Y.Z`,
-# `X.Y`, `latest`), and attaches the binaries to a GitHub Release on tags.
+# PRs: build the static binaries and both images, push nothing.
+# Main: every push is a release. The version is the highest v0.x.y tag with
+# patch+1 (v0.1.0 if none). Images get `main`, `sha-<short>`, `X.Y.Z`, `X.Y`,
+# `latest`; the run then creates the tag and a GitHub Release with the binaries.
+# Tags: a manually pushed `v0.N.0` (minor bump) releases that tag the same way.
 
 on:
   pull_request:
@@ -10,16 +12,53 @@ on:
     branches: [main]
     tags: ["v*.*.*"]
 
+# Pushes to main and tags share one group so releases run one at a time and
+# never compute the same version.
 concurrency:
-  group: publish-${{ github.ref }}
+  group: ${{ github.event_name == 'pull_request' && format('publish-{0}', github.ref) || 'release' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
 
 jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      release: ${{ steps.v.outputs.release }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: v
+        env:
+          EVENT: ${{ github.event_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          tags=$(git ls-remote --tags --refs origin 'v*' | sed 's|.*refs/tags/||')
+          release=false
+          if [[ "$EVENT" == pull_request ]]; then
+            version=$(.github/scripts/next-version.sh <<<"$tags")
+          elif [[ "$REF_TYPE" == tag ]]; then
+            version=$REF_NAME
+            release=true
+          else
+            # A tag already on this commit (manual push) wins; it's released by its own run.
+            existing=$(git ls-remote --tags origin 'v*' | awk -v sha="$GITHUB_SHA" '$1 == sha {sub(/.*refs\/tags\//, "", $2); sub(/\^\{\}$/, "", $2); print $2}' | grep -E '^v0\.[0-9]+\.[0-9]+$' | sort -V | tail -n1 || true)
+            if [[ -n "$existing" ]]; then
+              version=$existing
+            else
+              version=$(.github/scripts/next-version.sh <<<"$tags")
+              release=true
+            fi
+          fi
+          echo "version=$version" >>"$GITHUB_OUTPUT"
+          echo "release=$release" >>"$GITHUB_OUTPUT"
+          echo "::notice::version $version (release: $release)"
+
   binaries:
     name: binaries (${{ matrix.arch }})
+    needs: version
     runs-on: ubuntu-latest
     strategy:
       matrix:
@@ -46,6 +85,8 @@ jobs:
       # The server embeds the built web UI.
       - run: pnpm install --frozen-lockfile && pnpm -r build
       - run: cargo zigbuild --release --target ${{ matrix.target }} -p ws-server
+        env:
+          WORKSPACES_VERSION: ${{ needs.version.outputs.version }}
       - run: cargo zigbuild --profile release-small --target ${{ matrix.target }} -p ws-agent-host
       - name: Stage and check static binaries
         run: |
@@ -65,7 +106,7 @@ jobs:
 
   images:
     name: image (${{ matrix.image }})
-    needs: binaries
+    needs: [version, binaries]
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -105,7 +146,7 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      # 0.x: v0.1.0 -> 0.1.0, 0.1, latest. No bare-major tag.
+      # 0.x: v0.1.0 -> 0.1.0, 0.1, latest. No bare-major tag. Version tags only on main/tag pushes.
       - id: meta
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
@@ -114,8 +155,10 @@ jobs:
             type=ref,event=branch
             type=ref,event=pr
             type=sha,prefix=sha-
-            type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
+            type=semver,pattern={{version}},value=${{ needs.version.outputs.version }},enable=${{ github.event_name != 'pull_request' }}
+            type=semver,pattern={{major}}.{{minor}},value=${{ needs.version.outputs.version }},enable=${{ github.event_name != 'pull_request' }}
+            type=raw,value=latest,enable=${{ github.event_name != 'pull_request' }}
+          flavor: latest=false
           labels: |
             org.opencontainers.image.title=${{ matrix.title }}
             org.opencontainers.image.licenses=MIT
@@ -135,8 +178,8 @@ jobs:
           sbom: true
 
   release:
-    if: startsWith(github.ref, 'refs/tags/v')
-    needs: [binaries, images]
+    if: needs.version.outputs.release == 'true'
+    needs: [version, binaries, images]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -158,8 +201,15 @@ jobs:
       - name: Create release
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_name }}
+          TAG: ${{ needs.version.outputs.version }}
         run: |
+          # Main: create the tag; the API refuses (422) if it already exists.
+          if [[ "$GITHUB_REF_TYPE" != tag ]]; then
+            gh api "repos/$GITHUB_REPOSITORY/git/refs" -f "ref=refs/tags/$TAG" -f "sha=$GITHUB_SHA" >/dev/null
+          elif gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "::notice::release $TAG already exists; skipping"
+            exit 0
+          fi
           prerelease=()
           [[ "$TAG" == *-* ]] && prerelease=(--prerelease)
           gh release create "$TAG" release/* --repo "$GITHUB_REPOSITORY" --title "$TAG" --generate-notes --verify-tag "${prerelease[@]}"
