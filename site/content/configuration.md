@@ -25,7 +25,7 @@ The server is configured in two places: **environment variables** for the proces
 | `WORKSPACES_INTERNAL_URL`  | `http://host.docker.internal:<internal port>`                          | The service URL as boxes reach it, passed to each box as `WORKSPACES_URL`. Must be a public `https` URL when any namespace uses `aca-sandbox`; the server refuses to start otherwise. |
 | `WORKSPACES_INTERNAL_HOST` | unset                                                                  | When set, the internal (agent host) API gets its own listener on this address, for example the `docker0` address `172.17.0.1`. Otherwise it shares the public listener.               |
 | `WORKSPACES_INTERNAL_PORT` | public port, or public port + 1 when `WORKSPACES_INTERNAL_HOST` is set | Port of the internal listener.                                                                                                                                                        |
-| `COPILOT_GITHUB_TOKEN`     | unset                                                                  | Passed to every box. Without `github.app` it authenticates Copilot CLI, `git` (https github.com) and `gh` in the box. Namespaces with `github.app` don't use it.        |
+| `COPILOT_GITHUB_TOKEN`     | unset                                                                  | Passed to every box. Without `github.app` it authenticates Copilot CLI, `git` (https github.com) and `gh` in the box. Namespaces with `github.app` don't use it.                      |
 | `CLAUDE_CODE_OAUTH_TOKEN`  | unset                                                                  | Claude Code token (`claude setup-token`) for claude namespaces without `agent.token`. Boxes fetch it per message.                                                                     |
 | `WORKSPACES_AGENT_CMD`     | unset                                                                  | Passed through to every box: replaces the agent CLI with a shell snippet that gets the prompt as `$1`. For tests and development.                                                     |
 
@@ -105,15 +105,15 @@ Names match `^[a-z0-9][a-z0-9-]{0,62}$`, and at least one namespace is required.
 
 ### Namespace fields
 
-| Field               | Default               | Description                                                                                                          |
-| ------------------- | --------------------- | -------------------------------------------------------------------------------------------------------------------- |
-| `box`               | required              | Box type and its settings; see [box types](#box-types).                                                              |
-| `agent`             | `{"type": "copilot"}` | `{"type": "copilot"}` or `{"type": "claude"}`. Fixed per workspace at create, so a change applies to new workspaces. |
-| `defaultTtl`        | `P14D`                | TTL for workspaces created without one. ISO 8601 duration or shorthand `7d`, `12h`, `30m`, `45s`.                    |
-| `idleTimeout`       | `PT15M`               | Hibernate a ready workspace after this long without activity. Same formats; `0` or `"never"` disables it.            |
-| `labels`            | `{}`                  | String labels shown on the namespace.                                                                                |
-| `init`              | unset                 | Shell command run once in each new box as the `agent` user; see [init command](#init-command).                       |
-| `github.app`        | unset                 | Per-message GitHub App tokens; see [below](#github-app-tokens).                                                      |
+| Field         | Default               | Description                                                                                                          |
+| ------------- | --------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| `box`         | required              | Box type and its settings; see [box types](#box-types).                                                              |
+| `agent`       | `{"type": "copilot"}` | `{"type": "copilot"}` or `{"type": "claude"}`. Fixed per workspace at create, so a change applies to new workspaces. |
+| `defaultTtl`  | `P14D`                | TTL for workspaces created without one. ISO 8601 duration or shorthand `7d`, `12h`, `30m`, `45s`.                    |
+| `idleTimeout` | `PT15M`               | Hibernate a ready workspace after this long without activity. Same formats; `0` or `"never"` disables it.            |
+| `labels`      | `{}`                  | String labels shown on the namespace.                                                                                |
+| `init`        | unset                 | Shell command run once in each new box as the `agent` user; see [init command](#init-command).                       |
+| `github.app`  | unset                 | Per-message GitHub App tokens; see [below](#github-app-tokens).                                                      |
 
 A `claude` agent can take its own token instead of the server's `CLAUDE_CODE_OAUTH_TOKEN`: `"agent": {"type": "claude", "token": {"file": "/run/secrets/claude-token"}}` (or `{"env": "VAR"}`). It is read once at startup. Either token is handed to a box only for a running message, never stored in its env or container settings, and the agent gets it on a pipe, never in its env.
 
