@@ -34,14 +34,14 @@ Keys are unique within a namespace. Without a config file the server runs one `d
 
 A workspace is created with `POST /namespaces/{ns}/workspaces/{key}`. The key is opaque and chosen by the caller, so a source system can address the same workspace again without storing an id (for example `gh:<repoId>:pr:42`).
 
-| Field             | Meaning                                                                                          |
-| ----------------- | ------------------------------------------------------------------------------------------------ |
+| Field             | Meaning                                                                                                           |
+| ----------------- | ----------------------------------------------------------------------------------------------------------------- |
 | `state`           | `creating`, `ready`, `running`, `hibernating`, `hibernated`, `resuming`, `terminating`, `failed` or `terminated`. |
-| `ttl`             | ISO 8601 duration; defaults to the namespace's `defaultTtl` (14 days unless set).                |
-| `expiresAt`       | `lastActiveAt + ttl`. Past it, the workspace is terminated. Once terminated, when its record is removed. |
-| `labels`          | Caller-defined string pairs; filter lists with `label=name=value`.                               |
-| `pendingMessages` | Accepted messages not yet delivered to the agent.                                                |
-| `init`            | Status of the namespace's init command, when it has one.                                         |
+| `ttl`             | ISO 8601 duration; defaults to the namespace's `defaultTtl` (14 days unless set).                                 |
+| `expiresAt`       | `lastActiveAt + ttl`. Past it, the workspace is terminated. Once terminated, when its record is removed.          |
+| `labels`          | Caller-defined string pairs; filter lists with `label=name=value`.                                                |
+| `pendingMessages` | Accepted messages not yet delivered to the agent.                                                                 |
+| `init`            | Status of the namespace's init command, when it has one.                                                          |
 
 `PUT` changes `ttl` and `labels` only. The box settings are copied onto the workspace at create, so later config changes apply to new workspaces; delete and recreate to pick them up.
 
