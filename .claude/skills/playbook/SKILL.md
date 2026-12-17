@@ -23,6 +23,9 @@ description: How we do engineering in this repo for any incoming work - a plain 
   PRs: concise title and body (what and why).
 - Don't wait for or poll CI (`gh run watch`, `gh pr checks --watch`, sleep
   loops). Push, then end your turn. CI failures arrive as new events.
+- Do all the work inside this turn. Don't use background subagents or end
+  the turn while work is still running: the process exits when the turn
+  ends and anything still running is lost.
 - Ask only when truly blocked; otherwise make a reasonable call and say so.
 - Reply where the request came from (chat, issue comment, review thread).
 
