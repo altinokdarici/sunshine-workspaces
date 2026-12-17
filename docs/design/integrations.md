@@ -1,0 +1,106 @@
+# Integrations
+
+Integrations turn work items from a source (GitHub, Jira, MCP) into
+workspace messages. One workspace per work item: the issue, its PR(s), CI,
+reviews and QA all run in the same workspace. Integrations are stateless
+[adapters](architecture.md#1-integrations-github-ado-mcp-) over the public
+Workspaces API; no box or agent logic.
+
+## Keys
+
+| Source | Key |
+| --- | --- |
+| GitHub | `gh:<owner/repo>:issue:<n>` |
+| Jira | `jira:<PROJ-123>` |
+| MCP | `mcp:<id>` |
+
+## Routing by branch
+
+No stored state. The agent works on branch `ws/<key with ':' replaced by
+'/'>`, e.g. `ws/jira/PROJ-123` or `ws/gh/acme/app/issue/42`. The agent host
+exposes it as `WORKSPACE_BRANCH`.
+
+For a PR event the integration reads the head ref, strips `ws/` and maps it
+back to the key. `issue_comment` on a PR has no head ref, so it costs one API
+call to fetch it. PRs without the `ws/` prefix are ignored (slice 1).
+
+## Flow
+
+```
+webhook → integration (verify signature, filter, compute key)
+        → Workspaces API by (namespace, key)
+```
+
+| Workspace | Start event | Other event |
+| --- | --- | --- |
+| missing | create, then message | drop |
+| terminated | drop (`409`) | drop (`409`) |
+| exists | message | message |
+
+A message is queued; Workspaces resumes the box if needed and runs the turn.
+The webhook delivery id is the message `idempotencyKey`, so redeliveries are
+no-ops.
+
+## Starting
+
+- **GitHub**: apps can't be assignees, so a work item starts when the start
+  label (default `agent`) is added, or on an `@<app-slug>` mention.
+- **Jira**: assigned to the integration user, or the start label.
+- **MCP**: every call creates.
+
+## Events
+
+Hard-coded per integration, not configurable.
+
+- **GitHub**: `issue_comment.created`; `pull_request` `opened`,
+  `synchronize`, `closed`; `pull_request_review.submitted`;
+  `pull_request_review_comment.created`; `workflow_run.completed` (failures
+  only). `issues.closed` or a merged PR terminates the workspace.
+- **Jira**: `issue.created`, `comment.created`, `issue.updated`.
+
+## Reporting back
+
+The agent posts results itself: `gh` with the app token on GitHub, the Jira
+CLI on Jira. MCP clients stream or poll the message.
+
+## Config
+
+Core Workspaces config stays source-agnostic. Each integration is a separate
+process and API client with its own config file (path from an env var).
+Repos need no connectors; they only provide `AGENTS.md` and skills.
+Secrets are env references.
+
+`github.config.json`:
+
+```json
+{
+  "app": { "id": 123456, "slug": "acme-agent",
+    "privateKey": { "env": "GH_APP_PRIVATE_KEY" },
+    "webhookSecret": { "env": "GH_WEBHOOK_SECRET" } },
+  "start": { "label": "agent", "mention": true },
+  "repos": [
+    { "repo": "acme/app", "namespace": "acme-app" },
+    { "repo": "acme/api", "namespace": "acme-api", "start": { "label": "ai" } }
+  ]
+}
+```
+
+`jira.config.json`:
+
+```json
+{
+  "site": "acme.atlassian.net", "user": "agent@acme.com",
+  "token": { "env": "JIRA_TOKEN" },
+  "webhookSecret": { "env": "JIRA_WEBHOOK_SECRET" },
+  "start": { "assignee": true, "label": "agent" },
+  "projects": [{ "project": "PROJ", "namespace": "acme-app" }]
+}
+```
+
+A repo or project entry can override `start`.
+
+## Open questions
+
+- Multiple PRs per work item: `ws/<key>/2`, and how to map it back.
+- PRs without `ws/`: ignore forever, or attach by an issue link?
+- Unlabel / unassign: stop (terminate), pause, or ignore?
