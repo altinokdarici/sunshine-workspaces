@@ -68,7 +68,7 @@ fn configuration_defaults_partial_overrides_and_validation() {
     let repo = cfg.repo("acme/app").unwrap();
     assert_eq!(
         repo.instructions(cfg.instructions.as_deref()),
-        "Use the work-item skill."
+        "Use the playbook skill."
     );
     assert_eq!(cfg.start.label, "agent");
     assert!(cfg.start.mention);
@@ -292,7 +292,7 @@ async fn start_label_and_mentions_forward_payload_and_delivery_id() {
         );
         assert_eq!(
             chunk[0].body,
-            json!({"instructions": "Use the work-item skill."})
+            json!({"instructions": "Use the playbook skill."})
         );
         assert!(chunk[1].path.ends_with("/messages"));
         assert_eq!(

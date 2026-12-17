@@ -16,7 +16,7 @@ pub struct Config {
     pub repos: Vec<Repo>,
 }
 
-pub const DEFAULT_INSTRUCTIONS: &str = "Use the work-item skill.";
+pub const DEFAULT_INSTRUCTIONS: &str = "Use the playbook skill.";
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]

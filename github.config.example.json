@@ -13,7 +13,7 @@
     "label": "agent",
     "mention": true
   },
-  "instructions": "Use the work-item skill.",
+  "instructions": "Use the playbook skill.",
   "repos": [
     {
       "repo": "acme/app",
