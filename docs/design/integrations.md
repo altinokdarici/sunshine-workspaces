@@ -67,6 +67,13 @@ Hard-coded per integration, not configurable.
   only). `issues.closed` or a merged PR terminates the workspace.
 - **Jira**: `issue.created`, `comment.created`, `issue.updated`.
 
+## Ending
+
+A workspace ends (terminate) only on issue closed, PR merged, or a manual
+terminate. Removing the start label or unassigning is ignored: a `ws/*` PR
+event would start it again anyway. To stop, close the item, terminate the
+workspace, or tell the agent.
+
 ## Reporting back
 
 The agent posts results itself: `gh` with the app token on GitHub, the Jira
@@ -107,7 +114,3 @@ Secrets are env references.
 ```
 
 A repo or project entry can override `start`.
-
-## Open questions
-
-- Unlabel / unassign: stop (terminate), pause, or ignore?
