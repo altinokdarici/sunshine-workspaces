@@ -20,8 +20,13 @@ No stored state. The agent works on branch `ws/<key with ':' replaced by
 '/'>`, e.g. `ws/jira/PROJ-123` or `ws/gh/acme/app/issue/42`. The agent host
 exposes it as `WORKSPACE_BRANCH`.
 
-For a PR event the integration reads the head ref, strips `ws/` and maps it
-back to the key. `issue_comment` on a PR has no head ref, so it costs one API
+A branch may carry a suffix after the key, e.g. `ws/gh/acme/app/issue/42/2`,
+so the agent can open extra PRs for the same item. Keys have a fixed number
+of segments per source (`gh` 5, `jira` 2, `mcp` 2), so the suffix is
+unambiguous.
+
+For a PR event the integration reads the head ref, strips `ws/` and any
+suffix, and maps it back to the key. `issue_comment` on a PR has no head ref, so it costs one API
 call to fetch it. PRs without the `ws/` prefix are ignored (slice 1).
 
 ## Flow
@@ -31,11 +36,15 @@ webhook → integration (verify signature, filter, compute key)
         → Workspaces API by (namespace, key)
 ```
 
-| Workspace | Start event | Other event |
+| Workspace | Start event or `ws/*` PR | Other event |
 | --- | --- | --- |
 | missing | create, then message | drop |
 | terminated | drop (`409`) | drop (`409`) |
 | exists | message | message |
+
+A `ws/*` head ref is itself a start criterion: any forwarded event on such a
+PR creates the workspace if missing (key from the branch), then delivers the
+event. PRs without `ws/` are ignored (slice 1).
 
 A message is queued; Workspaces resumes the box if needed and runs the turn.
 The webhook delivery id is the message `idempotencyKey`, so redeliveries are
@@ -101,6 +110,4 @@ A repo or project entry can override `start`.
 
 ## Open questions
 
-- Multiple PRs per work item: `ws/<key>/2`, and how to map it back.
-- PRs without `ws/`: ignore forever, or attach by an issue link?
 - Unlabel / unassign: stop (terminate), pause, or ignore?
