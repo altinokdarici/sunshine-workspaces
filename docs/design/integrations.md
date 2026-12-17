@@ -84,11 +84,10 @@ CLI on Jira. MCP clients stream or poll the message.
 Core Workspaces config stays source-agnostic. Each integration is a separate
 process and API client with its own config file (path from an env var).
 Repos need no connectors; they only provide `AGENTS.md` and skills.
-This repo ships a source-agnostic `work-item` skill
-(`.github/skills/work-item`, symlinked into `.claude/skills`) that tells the
-agent how to handle each forwarded event. The GitHub integration's intended
-default workspace instructions are "Use the work-item skill." (not yet a
-config field).
+This repo ships a `playbook` skill (`.github/skills/playbook`, symlinked into
+`.claude/skills`) describing how we do engineering here, for plain prompts and
+forwarded work-item events. The GitHub integration's intended default
+workspace instructions are "Use the playbook skill." (not yet a config field).
 Secrets are env references.
 
 `github.config.json`:
