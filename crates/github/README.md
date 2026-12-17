@@ -11,7 +11,7 @@ Agents report results back to GitHub themselves.
    `github.config.json`. Declare the referenced namespaces in the **server's**
    config separately. Configure namespace init/agent instructions to clone the
    repository and use `WORKSPACE_BRANCH` when opening PRs. The
-   `playbook` skill (`.github/skills/playbook`) covers how to handle each event;
+   `playbook` skill (`.claude/skills/playbook`) covers how to handle each event;
    the intended default instructions are "Use the playbook skill."
 2. Create and install a GitHub App on the configured repositories. Grant read
    access to Issues, Pull requests and Actions (Metadata is implicit). Subscribe
