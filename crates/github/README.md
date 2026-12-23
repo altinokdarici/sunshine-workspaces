@@ -48,6 +48,28 @@ overriding it; default `"Use the playbook skill."`, at most 100,000 characters)
 is sent as the workspace's `instructions` when an event creates it. Repository
 matching is case-insensitive.
 
+`minPermission` is optional globally and per repository; a repository value
+overrides the global one. Values, in ascending order, are `read`, `triage`,
+`write`, `maintain`, `admin`; invalid values are rejected. For example:
+
+```json
+{ "repo": "BusraTemizyurek/plant-app", "namespace": "thirsty-plant", "minPermission": "write" }
+```
+
+When set, the adapter checks **`sender.login`**, not the issue/comment author,
+using `GET /repos/{owner}/{repo}/collaborators/{sender}/permission` authenticated
+with the App installation token (repository Metadata read permission).
+GitHub's `role_name` distinguishes triage/maintain from their read/write aliases;
+custom roles use their base `permission`. Successful lookups, including no
+access, are cached for five minutes per repository and login, case-insensitively.
+Permission changes can therefore take five minutes to apply.
+Insufficient access, missing senders and lookup errors fail closed: the event is
+acknowledged and dropped, logging only repository, event and sender, plus a
+sanitized error for failed lookups, never payloads. Lookup failures are not cached.
+When unset, every sender is accepted as before. Closing events (`issues.closed`,
+`pull_request.closed`) and failed completed `workflow_run` events bypass the
+permission check. The own-App event filter below still applies.
+
 ## Routing and delivery
 
 Every routed event except a closing one creates its workspace if missing, then

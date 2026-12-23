@@ -108,6 +108,39 @@ fn configuration_defaults_partial_overrides_and_validation() {
 }
 
 #[test]
+fn minimum_permission_configuration_validates_and_overrides() {
+    let cfg = config(raw_config());
+    assert_eq!(cfg.repos[0].min_permission(cfg.min_permission), None);
+    for level in ["read", "triage", "write", "maintain", "admin"] {
+        let mut raw = raw_config();
+        raw["minPermission"] = json!(level);
+        let cfg = config(raw.clone());
+        assert_eq!(cfg.repos[0].min_permission(None), None);
+        assert_eq!(
+            cfg.repos[0].min_permission(cfg.min_permission),
+            cfg.min_permission
+        );
+        raw["repos"][0]["minPermission"] = json!("write");
+        let cfg = config(raw);
+        assert_eq!(
+            cfg.repos[0].min_permission(cfg.min_permission),
+            Some(ws_github::config::Permission::Write)
+        );
+    }
+    for value in [json!("owner"), json!("push"), json!("Write"), json!(1)] {
+        for per_repo in [false, true] {
+            let mut raw = raw_config();
+            if per_repo {
+                raw["repos"][0]["minPermission"] = value.clone();
+            } else {
+                raw["minPermission"] = value.clone();
+            }
+            assert!(Config::parse(&raw.to_string()).is_err());
+        }
+    }
+}
+
+#[test]
 fn fixed_branch_segments_and_suffixes() {
     for (branch, expected) in [
         ("ws/gh/acme/app/issue/42", "gh:acme/app:issue:42"),
@@ -388,6 +421,241 @@ async fn a_pr_merged_by_the_apps_own_auto_merge_still_reaches_the_workspace() {
         .await
         .unwrap();
     assert_eq!(state.calls.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn minimum_permission_checks_sender_not_author_and_caches_allowed_and_denied() {
+    let (api, state) = upstream(|call| {
+        if call.path.contains("/collaborators/") {
+            assert_eq!(call.method, Method::GET);
+            assert_eq!(call.headers["authorization"], "Bearer installation-token");
+            let permission = if call.path.contains("/alice/") {
+                "write"
+            } else if call.path.contains("/bob/") {
+                "read"
+            } else {
+                "none"
+            };
+            return (StatusCode::OK, json!({"permission":permission}));
+        }
+        github_success(call)
+    })
+    .await;
+    let mut raw = raw_config();
+    raw["minPermission"] = json!("write");
+    let adapter = integration(&api.url, config(raw));
+    for login in ["alice", "ALICE", "bob", "bob", "stranger", "stranger"] {
+        let mut payload = issue("created");
+        payload["sender"] = json!({"login":login});
+        payload["issue"]["user"] = json!({"login":"alice"});
+        payload["comment"] = json!({"user":{"login":"alice"}});
+        adapter
+            .deliver("issue_comment", "id", &payload)
+            .await
+            .unwrap();
+    }
+    // Missing senders fail closed without looking up an issue/comment author.
+    adapter
+        .deliver("issues", "id", &issue("opened"))
+        .await
+        .unwrap();
+    let calls = state.calls.lock().unwrap();
+    assert_eq!(
+        calls
+            .iter()
+            .filter(|c| c.path.contains("/collaborators/"))
+            .count(),
+        3
+    );
+    assert_eq!(
+        calls
+            .iter()
+            .filter(|c| c.path.ends_with("/messages"))
+            .count(),
+        2
+    );
+}
+
+#[tokio::test]
+async fn minimum_permission_honors_hierarchy_and_repo_overrides() {
+    let (api, state) = upstream(|call| {
+        if call.path.contains("/collaborators/") {
+            let (permission, role) = if call.path.contains("/maintainer/") {
+                ("write", "maintain")
+            } else {
+                ("read", "triage")
+            };
+            return (
+                StatusCode::OK,
+                json!({"permission":permission,"role_name":role}),
+            );
+        }
+        github_success(call)
+    })
+    .await;
+    for (global, local, sender, allowed) in [
+        ("admin", Some("triage"), "triager", true),
+        ("read", Some("write"), "triager", false),
+        ("write", None, "triager", false),
+        ("triage", None, "triager", true),
+        ("maintain", None, "maintainer", true),
+        ("admin", None, "maintainer", false),
+    ] {
+        state.calls.lock().unwrap().clear();
+        let mut raw = raw_config();
+        raw["minPermission"] = json!(global);
+        if let Some(local) = local {
+            raw["repos"][0]["minPermission"] = json!(local);
+        }
+        let adapter = integration(&api.url, config(raw));
+        let mut payload = issue("opened");
+        payload["sender"] = json!({"login":sender});
+        adapter.deliver("issues", "id", &payload).await.unwrap();
+        assert_eq!(
+            state
+                .calls
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|c| c.path.ends_with("/messages")),
+            allowed,
+            "{global} {local:?} {sender}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn permission_cache_is_scoped_to_repository_and_login() {
+    let (api, state) = upstream(|call| {
+        if call.path.ends_with("/installation") {
+            return (StatusCode::OK, json!({"id":456}));
+        }
+        if call.path.contains("/collaborators/") {
+            return (StatusCode::OK, json!({"permission":"admin"}));
+        }
+        github_success(call)
+    })
+    .await;
+    let github = Github::new(&api.url, 123, pem()).unwrap();
+    for (repo, login) in [
+        ("acme/app", "alice"),
+        ("ACME/APP", "ALICE"),
+        ("acme/other", "alice"),
+        ("acme/app", "bob"),
+    ] {
+        assert!(github.permission(repo, login).await.unwrap().is_some());
+    }
+    assert_eq!(
+        state
+            .calls
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|c| c.path.contains("/collaborators/"))
+            .count(),
+        3
+    );
+}
+
+#[tokio::test]
+async fn permission_failures_are_acknowledged_dropped_and_not_cached() {
+    for (status, response, fail_token) in [
+        (
+            StatusCode::FORBIDDEN,
+            json!({"message":"private detail"}),
+            false,
+        ),
+        (StatusCode::NOT_FOUND, json!({}), false),
+        (StatusCode::SERVICE_UNAVAILABLE, json!({}), true),
+        (StatusCode::OK, json!({"permission":"unknown"}), false),
+        (StatusCode::OK, json!({}), false),
+    ] {
+        let (api, state) = upstream(move |call| {
+            if call.path.contains("/collaborators/")
+                || (fail_token && call.path.ends_with("/installation"))
+            {
+                return (status, response.clone());
+            }
+            github_success(call)
+        })
+        .await;
+        let mut raw = raw_config();
+        raw["minPermission"] = json!("read");
+        let app = server(router(integration(&api.url, config(raw)))).await;
+        let mut payload = issue("opened");
+        payload["sender"] = json!({"login":"alice"});
+        let body = serde_json::to_vec(&payload).unwrap();
+        for _ in 0..2 {
+            let response = reqwest::Client::new()
+                .post(format!("{}/webhook", app.url))
+                .body(body.clone())
+                .header("x-hub-signature-256", signature(&body))
+                .header("x-github-event", "issues")
+                .header("x-github-delivery", "id")
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::NO_CONTENT);
+        }
+        let calls = state.calls.lock().unwrap();
+        assert!(!calls.iter().any(|c| c.path.starts_with("/api/")));
+        assert_eq!(
+            calls
+                .iter()
+                .filter(|c| if fail_token {
+                    c.path.ends_with("/installation")
+                } else {
+                    c.path.contains("/collaborators/")
+                })
+                .count(),
+            2
+        );
+    }
+}
+
+#[tokio::test]
+async fn permission_gate_bypasses_closures_and_failed_workflows_but_preserves_bot_filter() {
+    let (api, state) = upstream(|call| {
+        assert!(!call.path.contains("/collaborators/"));
+        github_success(call)
+    })
+    .await;
+    let mut raw = raw_config();
+    raw["minPermission"] = json!("admin");
+    let adapter = integration(&api.url, config(raw));
+    for (event, mut payload) in [
+        ("issues", issue("closed")),
+        ("pull_request", pr("closed", "feature", true)),
+    ] {
+        payload["sender"] = json!({"login":"test-agent[bot]"});
+        adapter.deliver(event, "id", &payload).await.unwrap();
+    }
+    let payload = json!({"action":"completed","repository":{"full_name":"acme/app"},
+        "sender":{"login":"stranger"},
+        "workflow_run":{"conclusion":"failure","pull_requests":[{"number":7}]}});
+    adapter
+        .deliver("workflow_run", "id", &payload)
+        .await
+        .unwrap();
+    let before = state.calls.lock().unwrap().len();
+    let mut own = issue("opened");
+    own["sender"] = json!({"login":"Test-Agent[bot]"});
+    adapter.deliver("issues", "id", &own).await.unwrap();
+    adapter
+        .deliver("issues", "id", &issue("edited"))
+        .await
+        .unwrap();
+    assert_eq!(state.calls.lock().unwrap().len(), before);
+    assert_eq!(
+        state
+            .calls
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|c| c.path.ends_with("/messages"))
+            .count(),
+        3
+    );
 }
 
 #[tokio::test]
