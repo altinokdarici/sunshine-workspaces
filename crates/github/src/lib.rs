@@ -157,6 +157,9 @@ impl Integration {
             return Ok(());
         };
         let action = payload.get("action").and_then(Value::as_str).unwrap_or("");
+        if !routing::is_supported(event, action, payload) {
+            return Ok(());
+        }
         let closing = routing::is_closing(event, action);
         let bot = format!("{}[bot]", self.config.app.slug);
         // The app's own events would loop, except an item closing: that happens
@@ -168,6 +171,33 @@ impl Integration {
                 .is_some_and(|login| login.eq_ignore_ascii_case(&bot))
         {
             return Ok(());
+        }
+        if !closing && event != "workflow_run" {
+            if let Some(minimum) = repo.min_permission(self.config.min_permission) {
+                let sender = payload
+                    .pointer("/sender/login")
+                    .and_then(Value::as_str)
+                    .filter(|login| !login.is_empty());
+                let permission = match sender {
+                    Some(login) => self.github.permission(&repo.repo, login).await,
+                    None => Err(Error::Invalid("missing sender.login")),
+                };
+                match permission {
+                    Ok(Some(permission)) if permission >= minimum => {}
+                    result => {
+                        eprintln!(
+                            "GitHub integration: dropping event repo={:?} event={:?} sender={:?}",
+                            repo.repo,
+                            format!("{event}.{action}"),
+                            sender.unwrap_or("")
+                        );
+                        if let Err(error) = result {
+                            eprintln!("GitHub integration: permission lookup failed: {error}");
+                        }
+                        return Ok(());
+                    }
+                }
+            }
         }
         let routes = routing::routes(self, repo, event, payload).await?;
         if routes.is_empty() {

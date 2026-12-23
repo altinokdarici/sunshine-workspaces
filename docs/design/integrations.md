@@ -48,6 +48,18 @@ encodes; any other PR gets its own workspace `gh:<owner/repo>:pr:<number>`.
 Events sent by the App's own bot are ignored except closure events (including
 auto-merges performed by that bot). Closures never create a workspace.
 
+GitHub optionally gates triggers by `minPermission` (`read`, `triage`, `write`,
+`maintain`, `admin`, in ascending order). A per-repo value overrides the global
+value; unset accepts every sender. Before routing, the adapter checks
+`sender.login` (not the issue/comment author) with the repository collaborator
+permission API using an App installation token. `role_name` disambiguates
+triage/maintain from read/write; custom roles use their base permission.
+Successful permission lookups are cached for five minutes per repository/login.
+Below-minimum access, missing senders and lookup errors drop and acknowledge the
+event, logging repository/event/sender and sanitized errors, never payloads.
+Closing events and failed completed workflow runs bypass this permission gate;
+the own-App filter remains unchanged.
+
 A message is queued; Workspaces resumes the box if needed and runs the turn.
 The webhook delivery id is the message `idempotencyKey`, so redeliveries are
 no-ops.
@@ -108,9 +120,11 @@ Secrets are env references.
     "privateKey": { "env": "GH_APP_PRIVATE_KEY" },
     "webhookSecret": { "env": "GH_WEBHOOK_SECRET" } },
   "instructions": "Use the playbook skill.",
+  "minPermission": "write",
   "repos": [
     { "repo": "acme/app", "namespace": "acme-app" },
     { "repo": "acme/api", "namespace": "acme-api",
+      "minPermission": "maintain",
       "instructions": "Use the api-work skill." }
   ]
 }

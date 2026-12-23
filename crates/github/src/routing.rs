@@ -49,6 +49,23 @@ pub(crate) fn is_closing(event: &str, action: &str) -> bool {
     matches!((event, action), ("issues" | "pull_request", "closed"))
 }
 
+pub(crate) fn is_supported(event: &str, action: &str, payload: &Value) -> bool {
+    match (event, action) {
+        ("issues", "labeled" | "opened" | "closed")
+        | ("issue_comment", "created")
+        | ("pull_request", "opened" | "synchronize" | "closed")
+        | ("pull_request_review", "submitted")
+        | ("pull_request_review_comment", "created") => true,
+        ("workflow_run", "completed") => {
+            payload
+                .pointer("/workflow_run/conclusion")
+                .and_then(Value::as_str)
+                == Some("failure")
+        }
+        _ => false,
+    }
+}
+
 fn number(payload: &Value, pointer: &str) -> Result<u64> {
     payload
         .pointer(pointer)

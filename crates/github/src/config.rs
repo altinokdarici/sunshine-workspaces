@@ -15,10 +15,22 @@ pub struct Config {
     /// Workspace instructions for repos without their own; defaults to [`DEFAULT_INSTRUCTIONS`].
     #[serde(default)]
     pub instructions: Option<String>,
+    #[serde(default, rename = "minPermission")]
+    pub min_permission: Option<Permission>,
     pub repos: Vec<Repo>,
 }
 
 pub const DEFAULT_INSTRUCTIONS: &str = "Use the playbook skill.";
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd)]
+#[serde(rename_all = "lowercase")]
+pub enum Permission {
+    Read,
+    Triage,
+    Write,
+    Maintain,
+    Admin,
+}
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -54,9 +66,15 @@ pub struct Repo {
     _start: Option<serde::de::IgnoredAny>,
     #[serde(default)]
     instructions: Option<String>,
+    #[serde(default, rename = "minPermission")]
+    min_permission: Option<Permission>,
 }
 
 impl Repo {
+    pub fn min_permission(&self, global: Option<Permission>) -> Option<Permission> {
+        self.min_permission.or(global)
+    }
+
     /// The instructions its new workspaces get: the repo's, else the global ones, else the default.
     pub fn instructions<'a>(&'a self, global: Option<&'a str>) -> &'a str {
         self.instructions

@@ -1,10 +1,62 @@
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::{
+    collections::HashMap,
+    sync::Mutex,
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+};
 
 use jsonwebtoken::{encode, Algorithm, EncodingKey, Header};
 use reqwest::{Client, Method, StatusCode, Url};
 use serde_json::{json, Value};
 
-use crate::{Error, Result};
+use crate::{config::Permission, Error, Result};
+
+const PERMISSION_TTL: Duration = Duration::from_secs(5 * 60);
+
+#[derive(Default)]
+struct PermissionCache {
+    entries: HashMap<(String, String), (Instant, Option<Permission>)>,
+}
+
+impl PermissionCache {
+    fn get(&mut self, key: &(String, String)) -> Option<Option<Permission>> {
+        self.entries
+            .retain(|_, (expires, _)| *expires > Instant::now());
+        self.entries.get(key).map(|(_, permission)| *permission)
+    }
+
+    fn insert(&mut self, key: (String, String), permission: Option<Permission>) {
+        self.entries
+            .insert(key, (Instant::now() + PERMISSION_TTL, permission));
+    }
+}
+
+fn permission_response(response: &Value) -> Result<Option<Permission>> {
+    // GitHub aliases triage to read and maintain to write in `permission`.
+    // Custom role names fall back to their base permission.
+    let permission = match response.get("permission").and_then(Value::as_str) {
+        Some("none") => return Ok(None),
+        Some("read" | "pull") => Permission::Read,
+        Some("triage") => Permission::Triage,
+        Some("write" | "push") => Permission::Write,
+        Some("maintain") => Permission::Maintain,
+        Some("admin") => Permission::Admin,
+        _ => {
+            return Err(Error::Upstream(
+                "GitHub permission response is invalid".into(),
+            ))
+        }
+    };
+    Ok(Some(
+        match (
+            permission,
+            response.get("role_name").and_then(Value::as_str),
+        ) {
+            (Permission::Read, Some("triage")) => Permission::Triage,
+            (Permission::Write, Some("maintain")) => Permission::Maintain,
+            _ => permission,
+        },
+    ))
+}
 
 fn client() -> Result<Client> {
     Client::builder()
@@ -133,6 +185,7 @@ pub struct Github {
     base: Url,
     app_id: u64,
     key: EncodingKey,
+    permissions: Mutex<PermissionCache>,
 }
 
 impl Github {
@@ -143,6 +196,7 @@ impl Github {
             app_id,
             key: EncodingKey::from_rsa_pem(pem.as_bytes())
                 .map_err(|_| Error::Config("app.privateKey must be an RSA PEM".into()))?,
+            permissions: Mutex::new(PermissionCache::default()),
         })
     }
 
@@ -219,6 +273,28 @@ impl Github {
             .ok_or_else(|| Error::Upstream("GitHub installation response has no token".into()))
     }
 
+    pub async fn permission(&self, repo: &str, login: &str) -> Result<Option<Permission>> {
+        let key = (repo.to_ascii_lowercase(), login.to_ascii_lowercase());
+        if let Some(permission) = self.permissions.lock().unwrap().get(&key) {
+            return Ok(permission);
+        }
+        let (owner, name) = repo
+            .split_once('/')
+            .ok_or(Error::Invalid("invalid repository"))?;
+        let token = self.token(repo).await?;
+        let response = self
+            .call(
+                Method::GET,
+                &["repos", owner, name, "collaborators", login, "permission"],
+                &token,
+                &[],
+            )
+            .await?;
+        let permission = permission_response(&response)?;
+        self.permissions.lock().unwrap().insert(key, permission);
+        Ok(permission)
+    }
+
     pub async fn head_ref(&self, repo: &str, number: u64, token: &str) -> Result<String> {
         let (owner, name) = repo
             .split_once('/')
@@ -271,5 +347,49 @@ impl Github {
             page += 1;
         }
         Ok(numbers)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn permission_cache_expires_and_prunes_entries() {
+        let mut cache = PermissionCache::default();
+        let key = ("acme/app".into(), "alice".into());
+        cache.insert(key.clone(), Some(Permission::Write));
+        assert_eq!(cache.get(&key), Some(Some(Permission::Write)));
+        cache
+            .entries
+            .insert(key.clone(), (Instant::now(), Some(Permission::Admin)));
+        assert_eq!(cache.get(&key), None);
+        assert!(cache.entries.is_empty());
+    }
+
+    #[test]
+    fn github_permissions_resolve_builtin_aliases_and_custom_base_roles() {
+        for (permission, role, expected) in [
+            ("read", "read", Some(Permission::Read)),
+            ("read", "triage", Some(Permission::Triage)),
+            ("write", "maintain", Some(Permission::Maintain)),
+            ("push", "custom", Some(Permission::Write)),
+            ("pull", "custom", Some(Permission::Read)),
+            ("triage", "triage", Some(Permission::Triage)),
+            ("maintain", "maintain", Some(Permission::Maintain)),
+            ("admin", "custom", Some(Permission::Admin)),
+            ("none", "none", None),
+        ] {
+            assert_eq!(
+                permission_response(&json!({"permission":permission,"role_name":role})).unwrap(),
+                expected
+            );
+        }
+        for response in [
+            json!({}),
+            json!({"permission":"unknown","role_name":"admin"}),
+        ] {
+            assert!(permission_response(&response).is_err());
+        }
     }
 }
